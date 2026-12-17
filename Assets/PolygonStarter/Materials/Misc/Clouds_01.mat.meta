@@ -1,0 +1,16 @@
+fileFormatVersion: 2
+guid: c39783fc333071340aeff3ae9ac0d1cf
+timeCreated: 1572398896
+licenseType: Store
+NativeFormatImporter:
+  mainObjectFileID: 2100000
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 
+AssetOrigin:
+  serializedVersion: 1
+  productId: 156819
+  packageName: POLYGON - Starter Pack - Art by Synty
+  packageVersion: 1.2.1
+  assetPath: Assets/PolygonStarter/Materials/Misc/Clouds_01.mat
+  uploadId: 976804
