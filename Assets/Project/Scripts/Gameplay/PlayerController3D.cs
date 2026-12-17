@@ -28,6 +28,7 @@ namespace whaleshark.Gameplay
         readonly RaycastHit[] groundHits = new RaycastHit[16];
         Rigidbody rb;
         Collider col;
+        Transform cameraTransform;
         JumpState jump;
         InputManager input;
         Vector2 moveInput;
@@ -40,6 +41,7 @@ namespace whaleshark.Gameplay
         {
             rb = GetComponent<Rigidbody>();
             col = GetComponent<Collider>();
+            cameraTransform = Camera.main?.transform;
             rb.constraints |= RigidbodyConstraints.FreezeRotationX | RigidbodyConstraints.FreezeRotationZ;
         }
 
@@ -82,6 +84,10 @@ namespace whaleshark.Gameplay
                 config.coyoteTime, config.jumpBufferTime, rb.linearVelocity.y > 0.01f);
 
             var direction = Vector3.ClampMagnitude(new Vector3(moveInput.x, 0f, moveInput.y), 1f);
+            // 카메라의 상하 기울기가 이동 속도와 점프에 영향을 주지 않도록 수평 회전만 적용한다.
+            if (cameraTransform != null)
+                direction = Quaternion.Euler(0f, cameraTransform.eulerAngles.y, 0f) * direction;
+
             var velocity = direction * (config.moveSpeed * (IsGrounded ? 1f : config.airControl));
             velocity.y = launch ? 0f : rb.linearVelocity.y;
             if (rb.useGravity)
