@@ -1,0 +1,8 @@
+{
+  "name": "CheeseStorm",
+  "rootNamespace": "CheeseStorm",
+  "references": [
+    "Unity.Cinemachine", "Unity.InputSystem", "UnityEngine.UI", "Unity.Netcode.Runtime",
+    "Unity.Collections", "Unity.Services.Core", "Unity.Services.Authentication", "Unity.Services.Multiplayer"
+  ]
+}
