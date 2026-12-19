@@ -15,7 +15,7 @@ namespace CheeseStorm
         public static Color Alpha(Color tint, float alpha) { tint.a = alpha; return tint; }
     }
 
-    // 정적 마을과 변형되는 치즈 면은 같은 정점 색상 재질을 공유한다.
+    // 정적 마을과 변형되는 눈 면은 같은 정점 색상 재질을 공유한다.
     public sealed class Clay
     {
         readonly List<Vector3> vertices = new List<Vector3>();

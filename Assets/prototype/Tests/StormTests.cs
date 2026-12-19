@@ -129,27 +129,34 @@ namespace CheeseStorm.Tests
         {
             At(0, -5.5f, -0.5f);
             At(1, -5.5f, -0.5f);
-            w.Cheese[0] = 600;
-            w.Remaining[0] -= 49400;
-            w.Advance(0.1f);
-            Assert.That(w.Cheese[0], Is.Zero);
-            Assert.That(w.Gathered, Is.EqualTo(600));
-            Assert.That(w.Grams, Is.Zero);
-            w.Advance(0.1f);
-            Assert.That(w.Gathered, Is.EqualTo(600));
+            int initial = 0;
+            var selected = w.SelectSnow(1);
+            for (int i = 0; i < selected.Count; ++i) initial += w.SnowMass(selected.Point(i));
+            Assert.That(initial, Is.GreaterThan(3600));
+            w.Advance(((initial - 1) / 3600) * .1f);
+            Assert.That(initial - w.Gathered, Is.InRange(1, 3600));
+            w.Advance(.1f);
+            Assert.That(w.Gathered, Is.EqualTo(initial));
+            Assert.That(w.Mice[0].Collected + w.Mice[1].Collected, Is.EqualTo(initial));
+            Assert.That(w.Grams, Is.EqualTo(initial / 1000));
+            w.Advance(.1f);
+            Assert.That(w.Gathered, Is.EqualTo(initial));
             Assert.That(w.Mice[0].LastTick, Is.Zero);
         }
 
         [Test]
-        public void UnusedBudgetIsRedistributedAcrossNonEmptyCells()
+        public void UnusedBudgetIsRedistributedAcrossNonEmptySamples()
         {
-            At(0, -5, -0.5f, 1);
-            w.Cheese[0] = 100;
-            w.Advance(0.1f);
-            Assert.That(w.Gathered, Is.EqualTo(2500));
-            Assert.That(w.Cheese[0], Is.Zero);
-            Assert.That(w.Cheese[1], Is.EqualTo(49200));
-            Assert.That(w.Cheese[12], Is.EqualTo(49200));
+            At(0, -5.5f, -.5f);
+            // 첫 타격의 중심이 먼저 소진되더라도 남은 예산은 주위의 눈을 치운다.
+            for (int i = 1; i <= 20; i++)
+            {
+                w.Advance(.1f);
+                Assert.That(w.Gathered, Is.EqualTo(i * 1800));
+            }
+            Assert.That(w.SnowMass(StormWorld.SnowIndex(Town.Areas[0], 3, 3)), Is.Zero);
+            Assert.That(w.Cheese[0], Is.Positive);
+            Assert.That(w.Cheese[1], Is.LessThan(50000));
         }
 
         [TestCase(4, 8)]
@@ -231,33 +238,49 @@ namespace CheeseStorm.Tests
         }
 
         [Test]
-        public void PersonalUpgradesUseCumulativeGramsAndCanBeReassigned()
+        public void EarnedCreditsDoNotBuyOrBoostToolsAutomatically()
         {
             Assert.That(w.Apply(0, Order.Power), Is.False);
             w.Gathered = 720000;
-            Assert.That(w.Tier, Is.EqualTo(1));
-            w.Apply(0, Order.Equip, 1);
-            for (int i = 0; i < 4; ++i) Assert.That(w.Apply(0, i < 2 ? Order.Power : Order.Blade), Is.True);
             var p = w.Mice[0];
-            Assert.That(p.Credit(w.Grams), Is.EqualTo(120));
+            Assert.That(w.ByHand(p), Is.True);
+            Assert.That(w.Apply(0, Order.Equip, 1), Is.False);
+            Assert.That(w.Apply(0, Order.BuyTool, 0), Is.True);
+            Assert.That(w.Apply(0, Order.BuyEquip, 1), Is.True);
+            Assert.That(w.Apply(0, Order.Power), Is.True);
+            Assert.That(w.Apply(0, Order.Blade), Is.True);
+            Assert.That(p.Credit(w.Grams), Is.EqualTo(70));
             Assert.That(w.Mice[1].Credit(w.Grams), Is.EqualTo(720));
-            Assert.That(w.Output(p), Is.EqualTo(27.5f));
-            Assert.That(p.Width, Is.EqualTo(4));
-            Assert.That(w.Apply(0, Order.Power), Is.False);
-            Assert.That(w.Apply(0, Order.ToBlade), Is.True);
-            Assert.That(p.Width, Is.EqualTo(5));
-            Assert.That(p.Credit(w.Grams), Is.EqualTo(120));
-            Assert.That(w.Output(w.Mice[1]), Is.EqualTo(20));
+            Assert.That(w.Output(p), Is.EqualTo(28.75f));
+            Assert.That(p.Width, Is.EqualTo(2.5f));
+            Assert.That(w.Apply(0, Order.Power, 1), Is.False);
+            Assert.That(w.Apply(0, Order.Frame), Is.False);
+            Assert.That(p.Credit(w.Grams), Is.EqualTo(70));
+            Assert.That(w.Output(w.Mice[1]), Is.EqualTo(8));
+        }
+
+        void Drive(int district, float x)
+        {
+            var d = Town.Areas[district];
+            w.Apply(0, Order.Travel, district);
+            w.Mice[0].Position = new Vector2(x, d.Z - 1.5f);
+            w.Input(0, Vector2.up, Vector2.up, true);
+            for (int t = 0; t < Mathf.CeilToInt((d.Length + 1.6f) / .4f); t++) w.Advance(.1f);
+            w.Input(0, Vector2.zero, Vector2.up, false);
+        }
+
+        void Plow(int area)
+        {
+            var d = Town.Areas[area];
+            for (float left = d.X; left < d.X + d.Width; left += 8)
+                Drive(area, Mathf.Min(left + 4, d.X + d.Width - 4));
         }
 
         [Test]
         public void StationRestoresOnceAndResetRestoresMass()
         {
-            At(0, 0, -0.5f);
             w.Apply(0, Order.Harvester);
-            w.Advance(0.1f);
-            At(0, 0, 5.5f, 3);
-            w.Advance(0.1f);
+            Plow(0);
             Assert.That(w.Restored(0), Is.True);
             Assert.That(w.Remaining[0], Is.Zero);
             Assert.That(w.Gathered, Is.EqualTo(4800000));
@@ -268,23 +291,25 @@ namespace CheeseStorm.Tests
             w.Apply(0, Order.ResetStation);
             Assert.That(w.Restored(0), Is.False);
             Assert.That(w.Gathered, Is.Zero);
-            Assert.That(w.Mice[0].Gear, Is.Zero);
+            Assert.That(w.Mice[0].Gear, Is.EqualTo(-1));
         }
 
         [Test]
-        public void ParkClearsAllTenBenchesInOnePassWithinTenSeconds()
+        public void EightMetrePlowClearsTenBenchesInThreePasses()
         {
-            w.Apply(0, Order.Travel, 3);
             w.Apply(0, Order.Harvester);
-            w.Input(0, Vector2.up, Vector2.up, true);
-            for (int i = 0; i < 100; ++i) w.Advance(0.1f);
-            Assert.That(w.Gathered, Is.EqualTo(48000000));
-            Assert.That(w.Finished[3], Is.InRange(0.1f, 10f));
+            Drive(3, -8);
+            Assert.That(w.Gathered, Is.EqualTo(16_000_000));
+            Drive(3, 0);
+            Assert.That(w.Gathered, Is.EqualTo(32_000_000));
+            Drive(3, 8);
+            Assert.That(w.Gathered, Is.EqualTo(48_000_000));
+            Assert.That(w.Finished[3], Is.InRange(29f, 32f));
             for (int i = 1; i <= 10; ++i) Assert.That(w.Restored(i), Is.True);
         }
 
         [Test]
-        public void StartWithTeaspoonsThenUseTrowelsToFinishStation()
+        public void StartByHandThenBuySpoonsAndShovelsToFinishStation()
         {
             w.Leave(2);
             w.Leave(3);
@@ -297,13 +322,22 @@ namespace CheeseStorm.Tests
                     {
                         int c = cell + 6 * i;
                         w.Mice[i].Position = station.Center(c) - Vector2.up;
-                        Assert.That(w.Apply(i, Order.Equip, w.Tier), Is.True);
+                        var p = w.Mice[i];
+                        if (p.Owned < 1 && p.Credit(w.Grams) >= Tool.All[p.Owned + 1].Cost)
+                            Assert.That(w.Apply(i, Order.BuyEquip, p.Owned + 1), Is.True);
                         w.Input(i, Vector2.zero, Vector2.up, true);
                     }
                     for (int tick = 0; tick < 70 && (w.Cheese[cell] > 0 || w.Cheese[cell + 6] > 0); ++tick)
                         w.Advance(.1f);
                 }
-            Assert.That(w.Tier, Is.EqualTo(1));
+            Assert.That(w.Mice[0].Owned, Is.EqualTo(1));
+            Assert.That(w.Mice[1].Owned, Is.EqualTo(1));
+            // 둥근 손자국 사이의 첫 줄 잔설은 실제 플레이와 동일하게 F로 마무리한다.
+            Assert.That(w.IsLast(0), Is.True);
+            Assert.That(w.Remaining[0], Is.InRange(1, station.Total / 200));
+            for (int i = 0; i < 2; ++i) Assert.That(w.Apply(i, Order.Residue), Is.True);
+            w.Advance(.4f);
+            Assert.That(w.Remaining[0], Is.Zero);
             Assert.That(w.Gathered, Is.EqualTo(4800000));
             Assert.That(w.Restored(0), Is.True);
             Assert.That(w.Mice[0].Collected + w.Mice[1].Collected, Is.EqualTo(w.Gathered));
@@ -333,10 +367,12 @@ namespace CheeseStorm.Tests
         public void LastHalfPercentCanOnlyBeSweptFromInsideDistrict()
         {
             var a = Town.Areas[0];
-            for (int c = 0; c < a.End; ++c) w.Cheese[c] = 0;
-            w.Cheese[0] = 24000;
-            w.Remaining[0] = 24000;
-            w.Gathered = a.Total - 24000;
+            for (int c = 1; c < a.End; ++c) w.ReadSnow(a, c, default);
+            w.Remaining[0] = a.PerCell;
+            w.Gathered = a.Total - a.PerCell;
+            At(0, -5.5f, -.5f, 1);
+            w.Advance(1.1f);
+            Assert.That(w.Remaining[0], Is.EqualTo(22500));
             Assert.That(w.IsLast(0), Is.True);
             Assert.That(w.Apply(0, Order.Residue), Is.False);
             At(0, 3, 5, 1);
@@ -353,9 +389,7 @@ namespace CheeseStorm.Tests
             w.Apply(0, Order.Harvester);
             for (int i = 0; i < 4; ++i)
             {
-                Assert.That(w.Apply(0, Order.Travel, i), Is.True);
-                w.Input(0, Vector2.up, Vector2.up, true);
-                for (int tick = 0; tick < 110 && w.Remaining[i] > 0; ++tick) w.Advance(.1f);
+                Plow(i);
                 Assert.That(w.Remaining[i], Is.Zero, Town.Areas[i].Name);
                 Assert.That(w.Finished[i], Is.GreaterThan(w.Started[i]));
             }
@@ -368,7 +402,7 @@ namespace CheeseStorm.Tests
             Assert.That(w.Apply(0, Order.ResetTown), Is.True);
             Assert.That(w.Online, Is.EqualTo(4));
             Assert.That(w.Done, Is.False);
-            Assert.That(w.Tier, Is.Zero);
+            Assert.That(w.Mice[0].Owned, Is.EqualTo(-1));
             Assert.That(w.Time, Is.Zero);
             Assert.That(w.Mice[0].Rate, Is.Zero);
             Assert.That(w.Remaining, Is.EqualTo(new[] {4800000, 1536000, 1536000, 48000000}));

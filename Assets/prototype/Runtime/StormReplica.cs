@@ -11,8 +11,7 @@ namespace CheeseStorm
         readonly NetworkVariable<float> seconds = new NetworkVariable<float>();
         readonly NetworkVariable<int> revision = new NetworkVariable<int>();
         readonly NetworkVariable<int> round = new NetworkVariable<int>();
-        readonly NetworkVariable<int> granted = new NetworkVariable<int>();
-        NetworkList<ushort> cells;
+        NetworkList<SnowPatch> cells;
         NetworkList<Vector2> times;
         NetworkList<int> totals;
         NetworkList<Worker> crew;
@@ -22,7 +21,7 @@ namespace CheeseStorm
 
         void Awake()
         {
-            cells = new NetworkList<ushort>(new StormWorld().Cheese);
+            cells = new NetworkList<SnowPatch>(new SnowPatch[Town.CellCount]);
             times = new NetworkList<Vector2>(new Vector2[4]);
             totals = new NetworkList<int>(new int[4]);
             crew = new NetworkList<Worker>(new Worker[StormWorld.Slots]);
@@ -31,14 +30,17 @@ namespace CheeseStorm
         struct Worker : INetworkSerializeByMemcpy, IEquatable<Worker>
         {
             public ulong Client;
+            public uint LastOrder;
+            public int Owned, Frame;
             public Vector2 Position, Aim, Move, Ping;
             public float Span, PingUntil, OfferUntil;
             public int Gear, Power, Blade, Area, Links, Group, Strained, Offer, Collected, LastTick, Rate;
-            public bool Here, Working, Residue;
+            public bool Here, Working, Residue, Trial;
 
-            public Worker(MouseState p, ulong client)
+            public Worker(MouseState p, ulong client, uint lastOrder)
             {
-                Client = client;
+                Client = client; LastOrder = lastOrder;
+                Owned = p.Owned; Frame = p.Frame; Trial = p.Trial;
                 Position = p.Position; Aim = p.Aim; Move = p.Move; Ping = p.Ping;
                 Here = p.Here; Working = p.Working; Residue = p.Residue;
                 Gear = p.Gear; Power = p.Power; Blade = p.Blade; Area = p.Area;
@@ -49,6 +51,7 @@ namespace CheeseStorm
 
             public void CopyTo(MouseState p)
             {
+                p.Owned = Owned; p.Frame = Frame; p.Trial = Trial;
                 p.Position = Position; p.Aim = Aim; p.Move = Move; p.Ping = Ping;
                 p.Here = Here; p.Working = Working; p.Residue = Residue;
                 p.Gear = Gear; p.Power = Power; p.Blade = Blade; p.Area = Area;
@@ -60,15 +63,14 @@ namespace CheeseStorm
             public bool Equals(Worker other) => base.Equals(other);
         }
 
-        internal void Publish(StormWorld w, ulong[] ids)
+        internal void Publish(StormWorld w, ulong[] ids, uint[] sequences)
         {
             seconds.Value = w.Time;
             round.Value = w.Round;
-            granted.Value = w.Granted;
             for (int i = 0; i < StormWorld.Slots; ++i)
             {
                 if (!w.Mice[i].Here && !crew[i].Here) continue;
-                crew[i] = new Worker(w.Mice[i], ids[i]);
+                crew[i] = new Worker(w.Mice[i], ids[i], sequences[i]);
             }
             if (lastRevision == w.Revision) return;
             TeamMg.Value = w.Gathered;
@@ -78,10 +80,13 @@ namespace CheeseStorm
                 var t = new Vector2(w.Started[i], w.Finished[i]);
                 if (times[i] != t) times[i] = t;
             }
-            for (int i = 0; i < w.Cheese.Length; ++i)
-                if (cells[i] != w.Cheese[i]) cells[i] = w.Cheese[i];
+            foreach (var d in Town.Areas)
+                for (int i = d.First; i < d.End; ++i)
+                    if (cells[i].Mass(d) != w.Cheese[i]) cells[i] = new SnowPatch(w, d, i);
             revision.Value = lastRevision = w.Revision;
         }
+
+        internal uint LastOrder(int slot) => crew[slot].LastOrder;
 
         internal int Receive(StormWorld w)
         {
@@ -89,7 +94,6 @@ namespace CheeseStorm
             if (revision.Value == 0) return local;
             w.Time = seconds.Value;
             w.Round = round.Value;
-            w.Granted = granted.Value;
             for (int i = 0; i < StormWorld.Slots; ++i)
             {
                 crew[i].CopyTo(w.Mice[i]);
@@ -103,7 +107,9 @@ namespace CheeseStorm
                 w.Started[i] = times[i].x;
                 w.Finished[i] = times[i].y;
             }
-            for (int i = 0; i < cells.Count; ++i) w.Cheese[i] = cells[i];
+            foreach (var d in Town.Areas)
+                for (int i = d.First; i < d.End; ++i)
+                    if (w.Cheese[i] != cells[i].Mass(d)) w.ReadSnow(d, i, cells[i]);
             w.Revision = lastRevision = revision.Value;
             return local;
         }
@@ -115,10 +121,10 @@ namespace CheeseStorm
         }
 
         [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
-        internal void OrderRpc(uint seq, Order order, int value, Vector2 point, RpcParams rpc = default)
+        internal void OrderRpc(uint seq, int epoch, Order order, int value, Vector2 point, RpcParams rpc = default)
         {
             ulong from = rpc.Receive.SenderClientId;
-            if (Host != null && !Host.AcceptOrder(from, seq, order, value, point))
+            if (Host != null && !Host.AcceptOrder(from, seq, epoch, order, value, point))
                 RejectRpc(order, RpcTarget.Single(from, RpcTargetUse.Temp));
         }
 

@@ -39,23 +39,16 @@ namespace CheeseStorm
             var manager = net.AddComponent<NetworkManager>();
             manager.NetworkConfig = new NetworkConfig {
                 NetworkTransport = transport, EnableSceneManagement = false,
-                ConnectionApproval = true, TickRate = 20, ProtocolVersion = 1
+                ConnectionApproval = true, TickRate = 20, ProtocolVersion = StormRoom.Protocol
             };
             manager.NetworkConfig.Prefabs.NetworkPrefabsLists = new List<NetworkPrefabsList>
             {
                 AssetDatabase.LoadAssetAtPath<NetworkPrefabsList>(Root + "Prefabs/NetworkPrefabs.asset")
             };
             game.network = manager;
-            var actor = MouseWorkshop.Build(Tint);
-            var workerAsset = PrefabUtility.SaveAsPrefabAsset(actor, Root + "Prefabs/MouseWorker.prefab");
-            Object.DestroyImmediate(actor);
-            view.worker = workerAsset.GetComponent<MouseActor>();
-            var hero = Put(workerAsset, root.transform, new Vector3(-1.5f,0,-.5f));
-            view.firstWorker = hero.GetComponent<MouseActor>();
             RenderSetup(view);
-            Surface(view);
-            Props(view);
             Particles(view);
+            Winter(view);
             EditorUtility.SetDirty(game);
             EditorUtility.SetDirty(view);
             EditorUtility.SetDirty(manager);
@@ -78,12 +71,6 @@ namespace CheeseStorm
             return value;
         }
 
-        static Material Tint(string hex)
-        {
-            ColorUtility.TryParseHtmlString("#" + hex, out Color c);
-            return Material("Pigment_" + hex, "Universal Render Pipeline/Lit", c);
-        }
-
         static Transform Group(string name, Transform parent = null)
         {
             var t = new GameObject(name).transform;
@@ -96,16 +83,6 @@ namespace CheeseStorm
             var obj = (GameObject)PrefabUtility.InstantiatePrefab(prefab, parent);
             obj.transform.SetPositionAndRotation(pos, Quaternion.Euler(0,yaw,0));
             return obj;
-        }
-
-        static GameObject Model(string name, ToyMesh model)
-        {
-            var go = new GameObject(name, typeof(MeshFilter), typeof(MeshRenderer));
-            go.GetComponent<MeshRenderer>().sharedMaterial = paint;
-            go.GetComponent<MeshFilter>().sharedMesh = MeshAsset(name, model.G);
-            var asset = PrefabUtility.SaveAsPrefabAsset(go, Root + "Prefabs/" + name + ".prefab");
-            Object.DestroyImmediate(go);
-            return asset;
         }
 
         static Mesh MeshAsset(string name, Clay geometry)
@@ -136,141 +113,309 @@ namespace CheeseStorm
             return f;
         }
 
-        static void Surface(StormView view)
+        static void Winter(StormView view)
         {
-            Transform land = Group("Village • paving and gardens");
-            var terrain = new ToyMesh();
-            terrain.Tile(0x81C672, 0, 45, 220, 220, -.12f);
-            terrain.Tile(0x5CA39C, 0, 45, 32.08f, 104.08f, -.04f);
-            for (int i = -16; i < 16; ++i)
-            for (int j = -7; j < 97; ++j)
+            const string models = "Assets/Synty/PolygonGeneric/Prefabs/Characters/SM_Gen_Chr_";
+            view.operatorModel = AssetDatabase.LoadAssetAtPath<GameObject>(models + "Jumpsuit_Male_01.prefab");
+            view.residentModel = AssetDatabase.LoadAssetAtPath<GameObject>(models + "Street_Female_01.prefab");
+            if (!view.operatorModel || !view.residentModel)
+                throw new InvalidOperationException("Synty Polygon Generic 캐릭터가 필요합니다.");
+
+            Transform village = Group("Snow village");
+            view.shops = WinterVillage.Build(Group("Cottages and pines", village), paint, MeshAsset);
+            Ground(village);
+            Dressing(Group("Synty • supplies and trees", village));
+            Benches(view, Group("Park benches", village));
+            var field = view.field;
+            if (!field)
             {
-                int hash = Math.Abs(461 * i + 541 * j + 83 * i * j) % 11;
-                bool path = j > 8 && j < 13 || j >= 47 && j < 51;
-                int c = hash < 3 ? 0x90D1BE : hash < 8 ? 0x9CD9C7 : 0x98D5C3;
-                if (path) c = hash < 4 ? 0x82C4B5 : 0x89CCBC;
-                if (i == -16 || i == 15 || j == -7 || j == 96) c = hash < 6 ? 0xF4DFC0 : 0xEED19D;
-                terrain.Tile(c, i + .5f, j + .5f, .975f, .975f);
+                field = view.field = Group("Snow").gameObject.AddComponent<CheeseField>();
+                field.surfaces = new MeshFilter[Town.Areas.Length];
             }
-            for (int i = -6; i <= 6; ++i)
-            {
-                terrain.Tile(0xFAE7B8, i * .75f, 11, .40f, 2.56f, .009f);
-                terrain.Tile(0xFAE7B8, i * .75f, 49, .40f, 2.56f, .009f);
-            }
-            for (int i = -1; i <= 1; i += 2)
-            {
-                terrain.Box(0xD2AB84, i * 16.3f,.075f,45,.53f,.22f,103.9f,.04f);
-                terrain.Box(0x6BB76F, i * 22.1f,.02f,45,11.03f,.20f,117f);
-                for(int j = -7; j < 98; j += 3)
-                    terrain.Box(j % 2 == 0 ? 0x278B6B : 0x30986D, i * 16.82f, .34f, j,.97f,.81f, 2.94f,.17f);
-            }
-            StaticMesh("Mint pavements", land, MeshAsset("Pavement", terrain.G));
-            var field = view.field = Group("Cheese • 1,632 cells").gameObject.AddComponent<CheeseField>();
-            field.surfaces = new MeshFilter[4];
+            field.name = "Snow • 1,632 cells";
             var world = new StormWorld();
-            var g = new Clay();
-            for (int i = 0; i < 4; ++i)
+            for (int i = 0; i < Town.Areas.Length; i++)
             {
-                string name = "Cheese_" + (i+1);
+                string name = "Winter_Snow_" + (i + 1);
                 string path = Root + "Meshes/" + name + ".asset";
                 var mesh = AssetDatabase.LoadAssetAtPath<Mesh>(path);
-                bool create = mesh == null;
-                if (create) mesh = new Mesh {name = name};
-                CheeseField.Build(g, mesh, world, i);
+                bool create = !mesh;
+                if (create) mesh = new Mesh { name = name };
+                CheeseField.Build(mesh, world, i);
                 if (create) AssetDatabase.CreateAsset(mesh, path);
-                else {EditorUtility.SetDirty(mesh); AssetDatabase.SaveAssetIfDirty(mesh);}
-                field.surfaces[i] = StaticMesh(Town.Areas[i].Name, field.transform, mesh);
+                else { EditorUtility.SetDirty(mesh); AssetDatabase.SaveAssetIfDirty(mesh); }
+                var surface = field.surfaces[i];
+                if (!surface) field.surfaces[i] = StaticMesh(Town.Areas[i].Name, field.transform, mesh);
+                else { surface.sharedMesh = mesh; surface.name = Town.Areas[i].Name; }
+            }
+
+            var main = view.crumbs.main;
+            main.startColor = Color.white;
+            var flakes = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Synty/PolygonGeneric/Prefabs/FX/FX_Snow_01.prefab");
+            view.snowfall = Put(flakes, village, new Vector3(0, 6, 0)).GetComponent<ParticleSystem>();
+            // 입자 설정과 진입로 눈둑은 마지막 단계에서 같이 맞춘다.
+            view.crumbs.name = "Powder and sparks";
+            RenderSettings.skybox = Material("WinterSky", "Cheese Storm/Winter Sky", Color.white);
+            RenderSettings.ambientMode = AmbientMode.Trilight;
+            RenderSettings.ambientSkyColor = Hex(0xD5E9FF);
+            RenderSettings.ambientEquatorColor = Hex(0xC1D7E6);
+            RenderSettings.ambientGroundColor = Hex(0xADC2DE);
+            RenderSettings.fog = true;
+            RenderSettings.fogMode = FogMode.Linear;
+            RenderSettings.fogColor = Hex(0xD8E7F4);
+            RenderSettings.fogStartDistance = 24f;
+            RenderSettings.fogEndDistance = 200f;
+            var sun = RenderSettings.sun;
+            sun.transform.rotation = Quaternion.Euler(42, 41, 0);
+            sun.color = Hex(0xFFF4E5);
+            sun.intensity = 1.09f;
+            sun.shadowStrength = .91f;
+            sun.shadowBias = .035f;
+            sun.shadowNormalBias = .30f;
+            var cam = view.output;
+            cam.GetComponent<CinemachineBrain>().enabled = false;
+            cam.orthographic = false;
+            cam.clearFlags = CameraClearFlags.Skybox;
+            cam.backgroundColor = Hex(0xC2DEF2);
+            cam.farClipPlane = 245;
+            cam.fieldOfView = 46;
+            cam.transform.SetPositionAndRotation(new Vector3(-2.8f, 2.4f, -5), Quaternion.Euler(14, 14, 0));
+            var lens = view.rig.Lens;
+            lens.FarClipPlane = cam.farClipPlane;
+            view.rig.Lens = lens;
+            view.rig.gameObject.SetActive(false);
+            DeepSnow(view);
+        }
+
+        static void DeepSnow(StormView view)
+        {
+            var root = Group("Winter • doorways and village life");
+            var details = Group("Village life", root);
+            WinterDetails.Build(details, view.shops, paint, MeshAsset);
+            view.workwear = Material("WinterWorkwear", "Cheese Storm/Winter Workwear", Color.white);
+            var outfit = view.operatorModel.GetComponentInChildren<SkinnedMeshRenderer>().sharedMaterial;
+            view.workwear.SetTexture("_BaseMap", outfit.GetTexture("_Albedo_Map"));
+            EditorUtility.SetDirty(view.workwear);
+            AssetDatabase.SaveAssetIfDirty(view.workwear);
+            var houses = view.houses = root.gameObject.AddComponent<HouseSnow>();
+            houses.banks = new MeshFilter[view.shops.Length];
+            houses.ornaments = new Transform[view.shops.Length];
+            for (int i = 0; i < houses.banks.Length; ++i)
+            {
+                string name = "Winter_Doorway_" + i;
+                string path = Root + "Meshes/" + name + ".asset";
+                var mesh = AssetDatabase.LoadAssetAtPath<Mesh>(path);
+                bool create = !mesh;
+                if (create) mesh = new Mesh { name = name };
+                HouseSnow.Preview(mesh, i);
+                if (create) AssetDatabase.CreateAsset(mesh, path);
+                else { EditorUtility.SetDirty(mesh); AssetDatabase.SaveAssetIfDirty(mesh); }
+                houses.banks[i] = StaticMesh("Snowbank " + i, root, mesh);
+                houses.ornaments[i] = details.Find("House " + i);
+            }
+            DressRoad(view);
+            RenderSettings.sun.intensity = .99f;
+            RenderSettings.sun.transform.rotation = Quaternion.Euler(34, 46, 0);
+            RenderSettings.fogStartDistance = 35;
+            RenderSettings.fogEndDistance = 232;
+            var cam = view.output;
+            var start = Quaternion.Euler(14, -22, 0);
+            cam.transform.SetPositionAndRotation(new Vector3(-1.5f, 1.09f, -.5f) +
+                start * (Vector3.back * 4.9f + Vector3.right * .24f), start);
+        }
+
+        public static void DressRoad(StormView view)
+        {
+            paint = view.paint;
+            Transform village = view.snowfall.transform.parent;
+            const string name = "Winter_Approach";
+            const string path = Root + "Meshes/" + name + ".asset";
+            var mesh = AssetDatabase.LoadAssetAtPath<Mesh>(path);
+            bool create = !mesh;
+            if (create) mesh = new Mesh { name = name };
+            var points = CheeseField.CreateGrid(mesh, new Rect(-4.5f, -9, 6, 9.5f), 10);
+            var colors = new Color32[points.Length];
+            for (int i = 0; i < points.Length; i++)
+            {
+                var p = new Vector2(points[i].x, points[i].z);
+                float y = CheeseField.ApproachBank(p);
+                points[i].y = y - .03f;
+                colors[i] = CheeseField.SnowColor(y, 0);
+            }
+            mesh.vertices = points;
+            mesh.colors32 = colors;
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+            if (create) AssetDatabase.CreateAsset(mesh, path);
+            else { EditorUtility.SetDirty(mesh); AssetDatabase.SaveAssetIfDirty(mesh); }
+            if (!village.Find("Plowed entrance")) StaticMesh("Plowed entrance", village, mesh);
+
+            var flakes = view.snowfall;
+            var snow = flakes.main;
+            snow.simulationSpace = ParticleSystemSimulationSpace.World;
+            snow.maxParticles = 1400;
+            snow.startSize = new ParticleSystem.MinMaxCurve(.014f, .046f);
+            snow.startLifetime = new ParticleSystem.MinMaxCurve(7.5f, 9.5f);
+            snow.gravityModifier = .031f;
+            snow.startColor = new Color(1, 1, 1, .78f);
+            var emission = flakes.emission;
+            emission.rateOverTime = 125;
+            var shape = flakes.shape;
+            shape.enabled = true;
+            shape.shapeType = ParticleSystemShapeType.Box;
+            shape.radiusThickness = 1;
+            shape.rotation = Vector3.zero;
+            shape.scale = new Vector3(24, .8f, 24);
+            var speed = flakes.limitVelocityOverLifetime;
+            speed.enabled = false;
+            var velocity = flakes.velocityOverLifetime;
+            velocity.enabled = false;
+            var size = flakes.sizeOverLifetime;
+            size.enabled = false;
+            var color = flakes.colorOverLifetime;
+            color.enabled = false;
+            var noise = flakes.noise;
+            noise.strength = .16f;
+            noise.frequency = .44f;
+            var renderer = flakes.GetComponent<ParticleSystemRenderer>();
+            renderer.sharedMaterial = AssetDatabase.LoadAssetAtPath<Material>(
+                "Assets/Synty/PolygonGeneric/Materials/FX/Generic_Circle_Soft_01.mat");
+            renderer.maxParticleSize = .009f;
+            renderer.shadowCastingMode = ShadowCastingMode.Off;
+            PrefabUtility.RecordPrefabInstancePropertyModifications(flakes);
+            PrefabUtility.RecordPrefabInstancePropertyModifications(renderer);
+        }
+
+        static Vector3 BorderDrift(float x, float z, float radius, float length)
+        {
+            // 제설차가 이동 경계에서 회전할 때도 배경 눈더미와 겹치지 않게 한다.
+            if (Mathf.Abs(z - 45) >= 54)
+                z = 45 + Mathf.Sign(z - 45) * Mathf.Max(Mathf.Abs(z - 45), 53 + length);
+            else
+                x = Mathf.Sign(x) * Mathf.Max(Mathf.Abs(x), 18 + radius);
+            return new Vector3(x, 0, z);
+        }
+
+        static void Ground(Transform parent)
+        {
+            var ground = new ToyMesh();
+            ground.Tile(0xEAF3FB, 0, 45, 480, 480, -.017f);
+            foreach (var d in Town.Areas)
+                ground.Tile(0x737D87, d.Gate.x, d.Z + d.Length * .5f, d.Width, d.Length);
+            ground.Tile(0x737D87, -1.5f, -4, 1.46f, 8);
+            var mesh = StaticMesh("Snow and road", parent, MeshAsset("Winter_Ground", ground.G));
+            var asphalt = Material("WinterRoad", "Cheese Storm/Painted Clay", Color.white);
+            asphalt.SetFloat("_WinterGround", 1);
+            EditorUtility.SetDirty(asphalt);
+            AssetDatabase.SaveAssetIfDirty(asphalt);
+            mesh.GetComponent<MeshRenderer>().sharedMaterial = asphalt;
+
+            var hummock = new ToyMesh();
+            hummock.Ball(0xEFF6FF, 0, -.09f, 0, 2, .79f, 2, 14);
+            var drift = MeshAsset("Winter_Drift", hummock.G);
+            void Mound(float x, float z, float r, float h, float length)
+            {
+                var pile = StaticMesh("Drift", parent, drift).transform;
+                pile.localPosition = BorderDrift(x, z, r, length);
+                pile.localScale = new Vector3(r, h, length);
+            }
+            var random = new System.Random(820);
+            float Vary() => (float)random.NextDouble();
+            foreach (int sign in new[] { -1, 1 })
+            {
+                for (int i = 0; i < 37; ++i)
+                {
+                    Mound(sign * (17.5f + Vary() * 6.5f), -7 + i * 3, 1.2f + Vary() * 3f,
+                        .85f + Vary() * 2.6f, 2f + Vary() * 3.4f);
+                }
+                for (int i = 0; i < 13; ++i)
+                    Mound(-25 + 4 * i, 45 + sign * (54 + Vary() * 8), 4 + 3 * Vary(),
+                        1.1f + Vary() * 1.7f, 3 + Vary() * 3);
             }
         }
 
-        static GameObject Beacon(Transform t, Vector3 position, float scale)
+        static void Dressing(Transform root)
         {
-            var dot = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-            Object.DestroyImmediate(dot.GetComponent<Collider>());
-            dot.name = "Restored";
-            dot.transform.SetParent(t, false);
-            dot.transform.localScale = Vector3.one * scale;
-            dot.transform.position = position;
-            dot.GetComponent<Renderer>().sharedMaterial = Material("Lime signal","Universal Render Pipeline/Unlit", Green * 2.2f);
-            dot.SetActive(false);
-            return dot;
+            const string kit = "Assets/Synty/PolygonGeneric/Prefabs/";
+            GameObject Prop(string folder, string name, float x, float z, float yaw, float scale, float y = 0)
+            {
+                var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(kit + folder + "/SM_Gen_" + name + ".prefab");
+                var obj = Put(prefab, root, new Vector3(x, y, z), yaw);
+                obj.transform.localScale = Vector3.one * scale;
+                return obj;
+            }
+            foreach (int sign in new[] { -1, 1 })
+            {
+                Prop("Environment", "Env_Tree_Dead_01", sign * 16.9f, 11f, 38 * sign, .84f);
+                Prop("Environment", "Env_Tree_Pine_01", sign * 16.6f, 34f, 24 * sign, .74f);
+                Prop("Environment", "Env_Tree_Pine_01", sign * 18.8f, 68.3f, 14 * sign, .85f);
+                Prop("Environment", "Env_Tree_Pine_01", sign * 17.3f, 86.2f, 26 * sign, .66f);
+                Prop("Environment", "Env_Rock_04", sign * 16.7f, 15, -46 * sign, .73f, -.24f);
+                Prop("Environment", "Env_Rock_04", sign * 15.82f, 51, -23 * sign, .50f, -.14f);
+            }
+            Prop("Props", "Prop_Crate_01", -9.2f, -.36f, -8, .77f);
+            Prop("Props", "Prop_Barrel_Wood_01", -10.18f, -.28f, -12, .92f);
+            Prop("Props", "Prop_Sack_01", -9.79f, -.86f, 21, .95f);
+            Prop("Props", "Prop_Barrel_Wood_01", 12.7f, -.2f, 8, 1.05f);
+            Prop("Props", "Prop_Sack_01", 12f, -.24f, -9, 1.05f);
+            Prop("Props", "Prop_Crate_01", -.45f, 23.71f, 3, .64f);
+            Prop("Props", "Prop_Barrel_Wood_01", -3.67f, 31.8f, 47, .84f);
+            Prop("Props", "Prop_Manhole_01", -1.52f, 4.9f, 15, .5f, -.021f);
+            Prop("Props", "Prop_Manhole_01", 4.6f, 21.5f, 18, .54f, -.024f);
+            var house = AssetDatabase.LoadAssetAtPath<GameObject>(
+                "Assets/PolygonStarter/Prefabs/SM_PolygonApocalypse_Bld_House_01.prefab");
+            var car = AssetDatabase.LoadAssetAtPath<GameObject>(
+                "Assets/PolygonStarter/Prefabs/SM_PolygonCity_Veh_Car_Small_01.prefab");
+            Put(house, root, new Vector3(-23, 0, 43), 62).transform.localScale = Vector3.one * .84f;
+            Put(car, root, new Vector3(-17.6f, .03f, 47.2f), -12);
         }
 
-        static void Props(StormView view)
+        static void Benches(StormView view, Transform root)
         {
-            var stop = Group("01 • Bus stop");
-            var market = Group("02 • Market and plaza");
-            var park = Group("03 • Promenade");
-            var bench = Model("RedBench", Village.Bench());
+            var model = new ToyMesh();
+            foreach (int side in new[] { -1, 1 })
+            {
+                model.Box(0x364959, .75f * side, .24f, 0, .094f, .48f, .48f);
+                model.Box(0x364959, .75f * side, .64f, .22f, .08f, .62f, .08f);
+            }
+            for (int i = 0; i < 3; i++)
+            {
+                model.Box(0xA96246, 0, .48f, -.18f + .17f * i, 1.96f, .07f, .15f);
+                model.Box(0xBB7753, 0, .63f + .14f * i, .21f, 1.96f, .12f, .08f);
+            }
+            var bench = MeshAsset("Winter_Bench", model.G);
+            var lantern = new ToyMesh();
+            lantern.Post(0x425868, 0, .65f, 0, .052f, .032f, 1.3f);
+            lantern.Box(0xFFE395, 0, 1.36f, 0, .23f, .3f, .23f);
+            lantern.Post(0x364959, 0, 1.55f, 0, .22f, .05f, .14f, 6);
+            lantern.Ball(0xF0F8FF, 0, 1.61f, 0, .27f, .11f, .27f);
+            var signal = MeshAsset("Winter_Lantern", lantern.G);
             view.benches = new Transform[Town.Benches.Length];
             view.signals = new GameObject[Town.Benches.Length];
-            for (int i = 0; i < Town.Benches.Length; ++i)
+            for (int i = 0; i < Town.Benches.Length; i++)
             {
-                Vector3 pos = StormView.At(Town.Benches[i]);
-                var area = i == 0 ? stop : park;
-                view.benches[i] = Put(bench, area, pos).transform;
-                view.signals[i] = Beacon(area, pos + new Vector3(1.86f,1.73f,.38f), .235f);
+                var p = StormView.At(Town.Benches[i]);
+                view.benches[i] = StaticMesh("Bench", root, bench).transform;
+                view.benches[i].position = p;
+                view.benches[i].gameObject.SetActive(false);
+                view.signals[i] = StaticMesh("Restored lantern", root, signal).gameObject;
+                view.signals[i].transform.position = p + new Vector3(1.27f, 0, .16f);
+                view.signals[i].SetActive(false);
             }
-            Put(Model("BusSign", Village.BusStop()), stop, new Vector3(-3.52f,0,3.6f));
-            view.stationLight = Beacon(stop,new Vector3(-3.52f,3.77f,3.6f),.46f);
-            var lamp = Model("Lantern", Village.Lamp());
-            var flower = Model("FlowerBox", Village.FlowerBox());
-            var tree = new[] { Model("AppleTree", Village.Tree(0)), Model("MintTree", Village.Tree(1)), Model("BlossomTree", Village.Tree(2)) };
-            var shop = new[] { Model("Bakery", Village.Shop(0)), Model("TeaShop", Village.Shop(1)), Model("Bookshop", Village.Shop(2)) };
-            view.shops = new GameObject[Town.Shops.Length];
-            for (int i = 0; i < Town.Shops.Length; i++)
-            {
-                Rect rect = Town.Shops[i];
-                var house = Put(shop[i%3], i<2?stop:market, StormView.At(rect.center));
-                house.transform.localScale = new Vector3(rect.width/6f, i<2?1:.85f, rect.height/5f);
-                view.shops[i] = house;
-            }
-            Put(Model("MarketClock", Village.Clock()), market, new Vector3(-2f,0,42));
-            var gardens = Group("Tree line");
-            var random = new System.Random(212);
-            foreach (int sign in new[]{-1,1})
-            {
-                Put(flower,stop,new Vector3(sign*5.32f,0,-1.27f));
-                Put(lamp,stop,new Vector3(sign*6.85f,0,5.9f));
-                Put(tree[sign+1],stop,new Vector3(sign*7.5f,0,8.2f));
-                Put(tree[0],stop,new Vector3(sign*8.4f,0,-3.55f));
-                Put(flower,stop,new Vector3(sign*10.5f,0,7.3f));
-                Put(lamp,market,new Vector3(sign*14.35f,0,16.2f));
-                for (int row = 0; row < 5; row++)
-                {
-                    Put(lamp, park, new Vector3(sign*13.49f,0,55 + row*8));
-                    Put(flower, park, new Vector3(sign*13.62f,0,58.8f + row*8),90);
-                    Put(tree[row%3],park,new Vector3(sign*14.5f,0,60.83f+row*8));
-                }
-                for (int j = 0; j < 29; ++j)
-                {
-                    var pos = new Vector3((17.75f + .9f*(float)random.NextDouble())*sign,0,-7f+j*3.9f);
-                    Put(tree[random.Next(3)],gardens,pos,random.Next(180)).transform.localScale =
-                        Vector3.one * (1 + .45f * (float)random.NextDouble());
-                    if (j%2==0) Put(shop[random.Next(3)],gardens,new Vector3(23f*sign,0,pos.z), -sign * 90);
-                }
-                for (int j=0;j<4;j++)
-                {
-                    Put(tree[j%3],market,new Vector3(14.63f*sign,0,22+j*6.5f));
-                    Put(flower,market,new Vector3(14.09f*sign,0,25+j*6.5f),90);
-                }
-            }
-            for (int j=-5;j<=5;j++)
-            {
-                Put(tree[(j+8)%3], gardens, new Vector3(j*3.53f,0,98));
-                Put(tree[(j+6)%3], gardens, new Vector3(j*3.47f,0,-14f));
-            }
+            view.stationLight = StaticMesh("Entrance lantern", root, signal).gameObject;
+            view.stationLight.transform.position = StormView.At(Town.Benches[0]) + new Vector3(-1.27f, 0, .16f);
+            view.stationLight.SetActive(false);
         }
 
         static void Particles(StormView view)
         {
-            var ps = view.crumbs = Group("Sparks and crumbs",view.transform).gameObject.AddComponent<ParticleSystem>();
+            var ps = view.crumbs = Group("Powder and sparks",view.transform).gameObject.AddComponent<ParticleSystem>();
             ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
             var settings=ps.main;
             settings.playOnAwake = false;
             settings.loop = false;
             settings.startLifetime = .6f;
-            settings.startColor = Cheese;
+            settings.startColor = Color.white;
             settings.gravityModifier = .96f;
             settings.maxParticles = 256;
             settings.simulationSpace = ParticleSystemSimulationSpace.World;

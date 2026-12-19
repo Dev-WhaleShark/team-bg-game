@@ -20,7 +20,8 @@ namespace CheeseStorm
         readonly Sprite pill;
         readonly Text message, district, progress, amount, next, balance, tool, prompt, help, rate, lobby, elapsed;
         readonly Image fill, promptBg, reticle;
-        readonly RectTransform sight;
+        readonly RectTransform sight, session, details, workHint;
+        readonly RectTransform scoopIcon, spoonIcon, bladeIcon;
         readonly Text[] badges = new Text[4];
         float noticeLeft, textIn;
         Action refresh;
@@ -43,7 +44,7 @@ namespace CheeseStorm
             texture.Apply();
             pill = Sprite.Create(texture, new Rect(0, 0, 48, 48), Vector2.one * .5f, 100, 0,
                 SpriteMeshType.FullRect, new Vector4(23, 23, 23, 23));
-            var go = new GameObject("Cheese Storm UI", typeof(RectTransform), typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
+            var go = new GameObject("Snow village UI", typeof(RectTransform), typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
             canvas = go.GetComponent<Canvas>();
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
             canvas.sortingOrder = 10;
@@ -53,7 +54,7 @@ namespace CheeseStorm
             scaler.referenceResolution = new Vector2(1440, 810);
             scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
             if (EventSystem.current == null)
-                new GameObject("Cheese Storm Input", typeof(EventSystem), typeof(InputSystemUIInputModule));
+                new GameObject("Snow village Input", typeof(EventSystem), typeof(InputSystemUIInputModule));
             live = Full(root, "Work");
             sight = RectAt(live, "Aim", 0, 0, 30, 30);
             Panel(sight, "Outline", 0, 0, 11, 11, Ink);
@@ -69,37 +70,109 @@ namespace CheeseStorm
                 badges[i] = TextAt(bg.rectTransform, (i + 1).ToString(), 0, -1, 40, 27, 17, Paper);
             }
 
-            var left = Panel(live, "District", 180, 78, 310, 110, Ink, 0, 1).rectTransform;
-            district = TextAt(left, "", -47, -27, 175, 37, 24, Paper, TextAnchor.MiddleLeft);
-            progress = TextAt(left, "", 83, -26, 105, 36, 24, Cheese, TextAnchor.MiddleRight);
-            Panel(left, "Track", 0, 2, 268, 11, Slate);
-            fill = Panel(left, "Restored", -134, 2, 268, 11, Cheese);
+            var left = Card("District", 198, 70, 324, 82, 0, 1);
+            var snow = Panel(left, "Snow", -118, 0, 54, 54, Hex(0xC6F5FA)).rectTransform;
+            DrawFlake(snow);
+            district = TextAt(left, "", -15, -11, 146, 35, 23, Paper, TextAnchor.MiddleLeft);
+            progress = TextAt(left, "", 98, -11, 88, 36, 23, Hex(0xFFD384), TextAnchor.MiddleRight);
+            Panel(left, "Track", 27, 16, 228, 9, Slate);
+            fill = Panel(left, "Cleared", -87, 16, 0, 9, Hex(0x7DE3D9));
             fill.rectTransform.pivot = new Vector2(0, .5f);
-            amount = TextAt(left, "", -42, 28, 189, 27, 17, Cream, TextAnchor.MiddleLeft);
-            SmallButton(left, "[M] 지도", 95, 28, 91, 28, () => game.SetPage(Page.Map));
+            Bind(left, () => game.SetPage(Page.Map));
 
-            var right = Panel(live, "Next tool", -176, 68, 302, 90, Ink, 1, 1).rectTransform;
-            next = TextAt(right, "", 0, -16, 262, 32, 18, Mint, TextAnchor.MiddleLeft);
-            help = TextAt(right, "", 0, 15, 262, 40, 24, Cheese, TextAnchor.MiddleLeft);
-            var bottomLeft = Panel(live, "Workshop", 153, -60, 258, 66, Ink, 0, 0).rectTransform;
-            balance = TextAt(bottomLeft, "", -44, 0, 136, 42, 23, Cheese, TextAnchor.MiddleLeft);
-            SmallButton(bottomLeft, "[B] 강화", 66, 0, 96, 39, () => game.SetPage(Page.Parts));
+            var wallet = Card("Credits", -121, 57, 170, 54, 1, 1);
+            var coin = Panel(wallet, "Coin", -56, 0, 27, 27, Hex(0xFFCF76)).rectTransform;
+            TextAt(coin, "C", 0, -1, 26, 26, 17, Ink);
+            balance = TextAt(wallet, "", 16, -1, 110, 44, 22, Paper, TextAnchor.MiddleRight);
+            Bind(wallet, () => game.SetPage(Page.Parts));
 
-            var bottomRight = Panel(live, "Tools", -191, -60, 334, 66, Ink, 1, 0).rectTransform;
-            tool = TextAt(bottomRight, "", -45, -1, 205, 44, 19, Paper, TextAnchor.MiddleLeft);
-            SmallButton(bottomRight, "F1  시험", 104, 0, 97, 39, () => game.SetPage(Page.Test));
-            var mid = Panel(live, "Action", 0, -58, 482, 59, Alpha(Ink, .95f), .5f, 0).rectTransform;
-            rate = TextAt(mid, "", 0, -1, 454, 48, 19, Cream);
-            promptBg = Panel(live, "Hint", 0, 167, 446, 51, Teal, .5f, 1);
-            prompt = TextAt(promptBg.rectTransform, "", 0, -1, 423, 44, 19, Paper);
+            var equipment = Card("Equipment", 153, -72, 234, 80, 0, 0);
+            var icon = Panel(equipment, "Gear", -78, 0, 53, 53, Hex(0x8EE1DF)).rectTransform;
+            scoopIcon = RectAt(icon, "Mittens", 0, 0, 50, 50);
+            for (int side = -1; side <= 1; side += 2)
+            {
+                var mitten = RectAt(scoopIcon, "Mitten", side * 9, -1, 20, 32);
+                mitten.localRotation = Quaternion.Euler(0, 0, -13 * side);
+                Panel(mitten, "Palm", 0, -2, 14, 23, Ink);
+                Panel(mitten, "Thumb", -side * 7, 1, 6, 11, Ink);
+                Panel(mitten, "Cuff", 0, 13, 14, 5, Ink);
+            }
+            spoonIcon = RectAt(icon, "Spoon", 0, 0, 50, 50);
+            spoonIcon.localRotation = Quaternion.Euler(0, 0, -38);
+            Panel(spoonIcon, "Bowl", 0, -10, 15, 21, Ink);
+            Panel(spoonIcon, "Handle", 0, 9, 5, 24, Ink);
+            bladeIcon = RectAt(icon, "Shovel", 0, 0, 50, 50);
+            Panel(bladeIcon, "Handle", 0, -12, 17, 4, Ink);
+            for (int side = -1; side <= 1; side += 2)
+            {
+                Panel(bladeIcon, "Handle", side * 7, -5, 4, 15, Ink);
+                Panel(bladeIcon, "Blade", side * 14, 9, 4, 12, Ink);
+            }
+            Panel(bladeIcon, "Blade", 0, 3, 31, 4, Ink);
+            Panel(bladeIcon, "Blade", 0, 14, 32, 4, Ink);
+            tool = TextAt(equipment, "", 30, -12, 143, 32, 21, Paper, TextAnchor.MiddleLeft);
+            amount = TextAt(equipment, "", 30, 14, 143, 29, 16, Hex(0xC6E0EB), TextAnchor.MiddleLeft);
+            Bind(equipment, () => game.SetPage(Page.Parts));
 
-            var crew = Panel(live, "Session", 0, 45, 326, 45, Alpha(Ink,.93f), .5f, 1).rectTransform;
-            lobby = TextAt(crew, "", -50, -1, 201, 40, 17, Mint);
-            elapsed = TextAt(crew, "", 102, -1, 113, 40, 17, Cream);
+            var keys = Card("Shortcuts", -173, -60, 274, 56, 1, 0);
+            Shortcut(keys, "B", "정비소", -66, () => game.SetPage(Page.Parts));
+            Shortcut(keys, "V", "시점", 65, game.CycleCamera);
+
+            details = Card("Work details", -181, 150, 290, 94, 1, 1);
+            next = TextAt(details, "", 0, -19, 260, 38, 18, Mint);
+            help = TextAt(details, "", 0, 15, 260, 40, 19, Paper);
+            Bind(details, () => game.SetPage(Page.Parts));
+            workHint = Card("Controls", 0, -62, 522, 49, .5f, 0);
+            rate = TextAt(workHint, "", 0, -1, 490, 42, 18, Paper);
+            promptBg = Panel(live, "Hint", 0, -129, 444, 45, Alpha(Ink, .92f), .5f, 0);
+            prompt = TextAt(promptBg.rectTransform, "", 0, -1, 420, 40, 18, Paper);
+            session = Card("Session", 0, 56, 326, 45, .5f, 1);
+            lobby = TextAt(session, "", -50, -1, 201, 40, 17, Mint);
+            elapsed = TextAt(session, "", 102, -1, 113, 40, 17, Paper);
             page = Full(root, "Menus");
             alert = Panel(root, "Notification", 0, 113, 525, 58, Ink, .5f, 1).rectTransform;
             message = TextAt(alert, "", 0, 0, 505, 50, 21, Cheese);
             alert.gameObject.SetActive(false);
+        }
+
+        RectTransform Card(string name, float x, float y, float w, float h, float ax, float ay)
+        {
+            var border = RectAt(live, name + " frame", x, y, w, h, ax, ay);
+            Panel(border, name + " shadow", 2, 4, w + 3, h + 3, Shadow);
+            Panel(border, name + " rim", 0, 0, w + 4, h + 4, Alpha(Paper, .77f));
+            return Panel(border.transform, name, 0, 0, w, h, Alpha(Ink, .96f)).rectTransform;
+        }
+
+        void DrawFlake(RectTransform icon)
+        {
+            for (int i = 0; i < 6; i++)
+            {
+                var branch = RectAt(icon, "Branch", 0, 0, 40, 40);
+                branch.localRotation = Quaternion.Euler(0, 0, 60 * i);
+                Panel(branch, "Ice", 0, -8, 3, 19, Ink);
+                for (int side = -1; side <= 1; side += 2)
+                    Panel(branch, "Tip", side * 3, -11, 2.5f, 8, Ink).transform.localRotation =
+                        Quaternion.Euler(0, 0, -45 * side);
+            }
+        }
+
+        void Bind(RectTransform target, Action click)
+        {
+            var image = target.GetComponent<Image>();
+            image.raycastTarget = true;
+            var button = target.gameObject.AddComponent<Button>();
+            button.targetGraphic = image;
+            button.navigation = new Navigation { mode = Navigation.Mode.None };
+            button.onClick.AddListener(() => { game.Audio.Click(); click(); });
+        }
+
+        void Shortcut(Transform parent, string key, string label, float x, Action click)
+        {
+            var button = Panel(parent, label, x, 0, 120, 46, Color.clear).rectTransform;
+            var cap = Panel(button, key, -37, 0, 30, 32, Paper).rectTransform;
+            TextAt(cap, key, 0, -1, 29, 32, 20, Ink);
+            TextAt(button, label, 19, -1, 72, 39, 19, Paper, TextAnchor.MiddleLeft);
+            Bind(button, click);
         }
 
         static RectTransform RectAt(Transform parent, string name, float x, float y, float w, float h, float ax=.5f, float ay=.5f)
@@ -206,7 +279,7 @@ namespace CheeseStorm
                     var tag = badges[i].transform.parent;
                     pos.y += 16 * canvas.scaleFactor;
                     bool visible = W.Mice[i].Here && W.Online > 1 && pos.z > 0 &&
-                        (!game.view.FirstPerson || i != game.Room.Local && Town.Clear(Me.Position, W.Mice[i].Position)) &&
+                        (!game.view.MouseLook || i != game.Room.Local && Town.Clear(Me.Position, W.Mice[i].Position)) &&
                         Mathf.Min(pos.x, Screen.width - pos.x) >= 22 * canvas.scaleFactor &&
                         Mathf.Min(pos.y, Screen.height - pos.y) >= 15 * canvas.scaleFactor;
                     tag.gameObject.SetActive(visible);
@@ -214,8 +287,8 @@ namespace CheeseStorm
                 }
                 int id = Me.Area;
                 float percent = 1 - W.Remaining[id] / (float)Town.Areas[id].Total;
-                float width = Mathf.Lerp(fill.rectTransform.sizeDelta.x, percent * 268, 1 - Mathf.Exp(-15 * dt));
-                fill.rectTransform.sizeDelta = new Vector2(width, 11);
+                float width = Mathf.Lerp(fill.rectTransform.sizeDelta.x, percent * 228, 1 - Mathf.Exp(-15 * dt));
+                fill.rectTransform.sizeDelta = new Vector2(width, 9);
                 fill.enabled = width > 1;
             }
             textIn -= dt;
@@ -232,56 +305,84 @@ namespace CheeseStorm
             int left = W.Remaining[id], taken = d.Total - left;
             district.text = d.Name;
             progress.text = left == 0 ? "100%" : (Math.Floor(1000.0 * taken / d.Total) / 10).ToString("0.#") + "%";
-            amount.text = Weight(taken) + " / " + Weight(d.Total);
-            if (W.Tier == 3)
+            amount.text = $"작업 폭  {Me.Width:0.#} m";
+            bool info = game.FreePointer || !game.view.MouseLook;
+            details.parent.gameObject.SetActive(info);
+            session.parent.gameObject.SetActive(info || !game.Room.Solo);
+            workHint.parent.gameObject.SetActive(info || Me.Partners > 1);
+            int cash = Me.Credit(W.Grams);
+            bool more = Me.Owned + 1 < Tool.All.Length;
+            var soon = Tool.For(more ? Me.Owned + 1 : -1);
+            int shortfall = soon.Cost - cash;
+            if (game.Room.Practicing)
             {
-                next.text = "시험장 전체 잔량";
+                next.text = "연습 마을";
+                help.text = "F1 내 마을로 돌아가기";
+            }
+            else if (!more)
+            {
+                next.text = "마을에 남은 눈";
                 help.text = Weight(Town.TotalMg - W.Gathered);
             }
             else
             {
-                var soon = Tool.All[W.Tier + 1];
-                next.text = "다음 장비   " + soon.Name;
-                help.text = W.Tier == 2 ? "F1에서 수확기 지급" : Weight(soon.Unlock * 1000 - W.Gathered) + " 남음";
+                next.text = $"다음 장비   {soon.Name}  ·  {soon.Cost:N0} C";
+                help.text = shortfall > 0 ? $"{shortfall:N0} C 부족" : "[B] 정비소에서 구매 가능";
             }
-            balance.text = $"{Me.Credit(W.Grams):N0} C";
-            tool.text = $"[{Tool.All[Me.Gear].Key}] {Tool.All[Me.Gear].Name}  ·  휠";
+            balance.text = game.Room.Practicing ? "연습 중" : $"{cash:N0} C";
+            tool.text = W.ToolName(Me);
+            scoopIcon.gameObject.SetActive(W.ByHand(Me));
+            spoonIcon.gameObject.SetActive(Me.Gear == 0);
+            bladeIcon.gameObject.SetActive(Me.Gear > 0);
             int sum = 0;
             for (int i = 0; i < 4; ++i) if ((Me.Group & (1 << i)) != 0) sum += W.Mice[i].Rate;
-            rate.text = Me.Working || sum > 0 ? $"{(Me.Partners > 1 ? Me.Partners + "인 연결   " : "")}폭 {Me.Span:0.#}칸    ·    +{Weight(sum)}/초" :
-                (game.view.FirstPerson ? "WASD 이동  ·  V 시점  ·  Tab 커서  ·  " : "WASD 이동   ·   V 1인칭   ·   ") +
+            rate.text = Me.Working || sum > 0 ? $"{(Me.Partners > 1 ? Me.Partners + "인 연결   " : "")}폭 {Me.Span:0.#} m    ·    +{Weight(sum)}/초" :
+                "WASD 이동  ·  M 지도  ·  F1 구역  ·  휠 교체  ·  " +
                 (game.ToggleWork ? "좌클릭 전환" : "좌클릭 유지");
             lobby.text = game.Room.Solo ? "혼자 플레이   ·   Esc 설정" : $"{W.Online} / 4   ·   " +
                 (game.Room.Code.Length > 0 ? game.Room.Code : game.Room.Authority ? "LAN 방장" : "LAN 참가");
             elapsed.text = Clock(W.Elapsed);
             string text = "";
+            int door = Me.TargetDoor;
             int invited = -1;
             for (int i = 0; i < W.Mice.Length; ++i)
                 if (W.Mice[i].Offer == game.Room.Local) invited = i;
-            if (Me.Offer >= 0)
+            if (game.Room.Practicing) text = "연습 중   ·   F1 내 마을로 돌아가기";
+            else if (Me.Offer >= 0)
             {
                 var offer = W.Mice[Me.Offer];
                 float gap = W.WidthOf((1 << Me.Offer) | (1 << game.Room.Local));
-                text = $"{Me.Offer + 1}번 초대 · 폭 {gap:0.#}칸   [{(Me.Links != 0 || offer.Links != 0 ? "Shift+E" : "E")}] 수락   {Mathf.CeilToInt(Me.OfferUntil - W.Time)}초";
+                text = $"{Me.Offer + 1}번 초대 · 폭 {gap:0.#} m   [{(Me.Links != 0 || offer.Links != 0 ? "Shift+E" : "E")}] 수락   {Mathf.CeilToInt(Me.OfferUntil - W.Time)}초";
             }
             else if (invited >= 0)
-                text = $"{invited + 1}번 연결 요청  ·  폭 {W.WidthOf((1 << invited) | (1 << game.Room.Local)):0.#}칸  ·  {Mathf.CeilToInt(W.Mice[invited].OfferUntil - W.Time)}초";
+                text = $"{invited + 1}번 연결 요청  ·  폭 {W.WidthOf((1 << invited) | (1 << game.Room.Local)):0.#} m  ·  {Mathf.CeilToInt(W.Mice[invited].OfferUntil - W.Time)}초";
             else if (Me.Strained != 0) text = "연결이 끊어져요!  동료에게 가까이 가세요";
             else if (Me.Links != 0) text = Me.Partners > 1 ? "함께 작업 중  +15%    ·    E 연결 해제" : "같은 방향으로 함께 작업하세요    ·    E 해제";
-            else if (W.IsLast(id)) text = Me.Residue ? "잔여 수거 중    ·    F 해제" : "0.5% 이하 남았어요    ·    구역 안에서 F";
+            else if (door >= 0 && W.DoorSnow(door) > 0)
+                text = $"현관 제설  {W.DoorPercent(door):0.#}%    ·    왼쪽 버튼으로 눈 치우기";
+            else if (W.IsLast(id)) text = Me.Residue ? "남은 눈 정리 중    ·    F 해제" : "0.5% 이하 남았어요    ·    구역 안에서 F";
+            else if (more && shortfall <= 0 && Me.Gear == Me.Owned && Me.Owned < 1)
+                text = noticeLeft > 0 ? "" : $"[B] 정비소에서 {soon.Name} 구매   ·   {soon.Cost:N0} C";
+            else if (game.view.FirstPerson && left > 0 && !game.view.HasWorkTarget)
+                text = "깃발 안쪽의 흰 눈에 다가가세요";
             else if (id == 3) text = $"벤치 {game.view.BenchCount} / 10    ·    " +
                 (left == 0 ? $"{W.Finished[3] - W.Started[3]:0.0}초" : "정면으로 조준하고 W + 좌클릭");
             else if (left == 0) text = "복원 완료    ·    F1 다음 구역으로 이동";
             else if (Me.Gear >= 2 && W.Online > 1) text = "동료 조준 후 E 연결    ·    Shift+E 줄 확장";
-            else if (W.Grams < 5) text = "표시된 치즈를 왼쪽 버튼으로 수거하세요";
-            else if (W.Tier > Me.Gear) text = $"[{Tool.All[W.Tier].Key}] {Tool.All[W.Tier].Name} 장착 가능";
-            else if (Me.Credit(W.Grams) >= Me.Cost && Me.Bought == 0) text = "정비비가 모였어요    ·    B 강화";
+            else if (Me.Owned > Me.Gear && !Me.Working)
+                text = $"[{Tool.All[Me.Owned].Key}] {Tool.All[Me.Owned].Name} 장착   ·   휠로 교체";
+            else if (Me.Gear <= 0 && more && shortfall > 0)
+                text = Me.Working ? $"{soon.Name}까지 {shortfall:N0} C   ·   B 정비소" :
+                    (Me.Gear < 0 ? "왼쪽 버튼을 누르고 양손으로 눈을 퍼내세요" : "W + 왼쪽 버튼으로 퍼내기   ·   B 정비소");
+            else if (!Me.Working && Me.Owned >= 1 && Me.Power + Me.Blade + Me.Frame == 0 &&
+                cash >= Tool.UpgradeCost(Order.Power, 0)) text = "B 정비소   ·   성능 강화 가능";
             prompt.text = text;
             promptBg.gameObject.SetActive(text.Length > 0);
         }
 
         public void Dispose()
         {
+            CloseWorkshop();
             Object.Destroy(pill);
             Object.Destroy(texture);
             Object.Destroy(mapTiles);

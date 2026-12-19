@@ -5,25 +5,68 @@ namespace CheeseStorm
 {
     public enum Order : byte
     {
-        Equip, Power, Blade, ToPower, ToBlade, Link, Extend, Ping, Residue,
-        ResetStation, Snow, Travel, Harvester, ResetTown, Unlink
+        Equip, Power, Blade, Link = 5, Extend, Ping, Residue,
+        ResetStation, Snow, Travel, Harvester, ResetTown, Unlink, BuyTool, BuyEquip, Frame
     }
 
     public sealed class MouseState
     {
-        public bool Here, Working, Residue;
+        public bool Here, Working, Residue, Trial;
         public Vector2 Position, Move, Aim = Vector2.up, Ping;
-        public int Gear, Power, Blade, Area, Links, Strained, Offer = -1, Group;
+        public int Gear = -1, Owned = -1, Power, Blade, Frame, Area, Links, Strained, Offer = -1, Group;
         public int Collected, LastTick, Rate;
         public float OfferUntil, PingUntil, Span;
-        public int Width => Tool.All[Gear].Width + Blade;
-        public int Depth => Tool.All[Gear].Depth;
-        public int Bought => Power + Blade;
-        public int Cost => Tool.Price(Bought);
-        public int Credit(int grams) => grams - Tool.Spent(Bought);
+        public float Width => WidthFor(Gear);
+        public float Speed => Working ? SpeedFor(Gear) : 6f;
+        public int Depth => Tool.For(Gear).Depth;
+        public int PowerPercent => Gear >= 1 ? 100 + Power * 15 : 100;
+        public float WidthFor(int gear, int extra = 0) => Tool.For(gear).Width + (gear >= 1 ? (Blade + extra) * .5f : 0f);
+        public float SpeedFor(int gear, int extra = 0) => Tool.For(gear).WorkSpeed + (gear >= 1 ? (Frame + extra) * .25f : 0f);
+
+        public int Level(Order stat) => stat switch
+        {
+            Order.Power => Power,
+            Order.Blade => Blade,
+            Order.Frame => Frame,
+            _ => -1
+        };
+
+        public int Credit(int grams)
+        {
+            for (int gear = 0; gear <= Owned; ++gear) grams -= Tool.All[gear].Cost;
+            return grams - SpentOn(Order.Power) - SpentOn(Order.Blade) - SpentOn(Order.Frame);
+        }
+
+        int SpentOn(Order stat)
+        {
+            int spent = 0;
+            for (int level = 0; level < Level(stat); ++level) spent += Tool.UpgradeCost(stat, level);
+            return spent;
+        }
+
         public Vector2 Right => new Vector2(Aim.y, -Aim.x);
         public Vector2 Edge => Position + Aim * Town.Reach;
         public int Partners => Count(Group);
+        public Vector2 Velocity
+        {
+            get
+            {
+                // 손이나 스푼으로 퍼내는 중에는 전진만 멈추고 옆걸음과 후진을 유지한다.
+                Vector2 direction = Move;
+                if (Working && Gear < 1 && LastTick > 0 && !Residue)
+                    direction -= Aim * Mathf.Max(0, Vector2.Dot(direction, Aim));
+                return direction * Speed;
+            }
+        }
+
+        public int TargetDoor
+        {
+            get
+            {
+                int house = Town.DoorAt(Position + Aim * .82f);
+                return house >= 0 && Vector2.Dot(Aim, Town.Outside(house)) < -.2f ? house : -1;
+            }
+        }
 
         public static int Count(int mask)
         {
@@ -32,12 +75,24 @@ namespace CheeseStorm
             return n;
         }
 
-        public bool Covers(Vector2 cell)
+        public bool Covers(Vector2 point)
         {
-            var d = cell - Edge;
-            float z = Vector2.Dot(Aim, d), x = Vector2.Dot(Right, d);
-            return z >= 0 && z < Depth && x >= -Width * 0.5f && x < Width * 0.5f;
+            var delta = point - (Edge + Aim * (Depth * .5f));
+            return Contact(delta, Aim, Width, Depth, Gear <= 0, out _) <= 1.000001f;
         }
+
+        internal static float Contact(Vector2 delta, Vector2 aim, float width, float depth, bool scoop, out float forward)
+        {
+            forward = Vector2.Dot(aim, delta);
+            if (scoop) return delta.sqrMagnitude / (ScoopRadius * ScoopRadius);
+            float radius = Mathf.Min(width, depth) * .3f;
+            float side = Mathf.Abs(aim.y * delta.x - aim.x * delta.y);
+            float x = Mathf.Max(0, side - (width * .5f - radius));
+            float z = Mathf.Max(0, Mathf.Abs(forward) - (depth * .5f - radius));
+            return (x * x + z * z) / (radius * radius);
+        }
+
+        internal const float ScoopRadius = .58f;
     }
 
     public sealed partial class StormWorld
@@ -48,10 +103,12 @@ namespace CheeseStorm
         public readonly ushort[] Cheese = new ushort[Town.CellCount];
         public readonly int[] Remaining = new int[4];
         public readonly float[] Started = new float[4], Finished = new float[4];
-        public int Gathered, Granted, Revision, Round;
+        public int Gathered, Revision, Round;
         public float Time;
         public int Grams => Gathered / 1000;
-        public int Tier => Mathf.Max(Granted, Grams >= 14400 ? 2 : Grams >= 720 ? 1 : 0);
+        public bool ByHand(MouseState p) => p.Gear == -1;
+        public string ToolName(MouseState p) => Tool.For(p.Gear).Name;
+        int BaseRate(MouseState p) => Tool.For(p.Gear).Grams;
         public bool Done => Gathered == Town.TotalMg;
         public float Elapsed => Done ? Mathf.Max(Mathf.Max(Finished[0], Finished[1]), Mathf.Max(Finished[2], Finished[3])) : Time;
         public int Online
@@ -76,7 +133,6 @@ namespace CheeseStorm
         public void Reset()
         {
             Time = 0;
-            Granted = 0;
             Gathered = 0;
             Round++;
             for (int i = 0; i < Town.Areas.Length; ++i) Refill(i);
@@ -85,6 +141,7 @@ namespace CheeseStorm
                 bool here = Mice[i].Here;
                 Mice[i] = new MouseState();
                 if (here) Enter(i);
+                else BreakStroke(i);
             }
             Array.Clear(strain, 0, strain.Length);
             Array.Clear(fraction, 0, fraction.Length);
@@ -100,6 +157,7 @@ namespace CheeseStorm
             Started[id] = Finished[id] = -1;
             for (int c = district.First; c < district.End; ++c)
                 Cheese[c] = (ushort)district.PerCell;
+            FillSnow(id);
             Revision++;
         }
 
@@ -112,6 +170,7 @@ namespace CheeseStorm
 
         public void Leave(int slot)
         {
+            BreakStroke(slot);
             Detach(slot);
             Mice[slot] = new MouseState();
             for (int j = 0; j < 10; ++j) history[slot, j] = 0;
@@ -120,13 +179,14 @@ namespace CheeseStorm
 
         void Travel(int slot, int area)
         {
+            BreakStroke(slot);
             Detach(slot);
             MouseState p = Mice[slot];
-            // 두 눈삽이 골목 8칸과 광장 12칸을 덮도록 각각 4m, 8m 떨어져 출발한다.
+            // 제설기 두 대가 골목 8칸과 광장 12칸을 덮도록 각각 4m, 8m 떨어져 출발한다.
             float side = slot % 2 == 0 ? -1 : 1;
             float gap = area == 0 ? (slot < 2 ? 1.5f : 3.5f) : area == 1 ? 2 : 4;
             p.Position = Town.Areas[area].Gate + new Vector2(side * gap, area > 0 && slot >= 2 ? -2 : 0);
-            // 수확기 전폭에 첫 줄도 포함되도록 중앙 진입로에 한 줄로 세운다.
+            // 공원 중앙 진입로에 한 줄로 세운다.
             if (area == 3) p.Position = Town.Areas[area].Gate - Vector2.up * (1 + 1.6f * slot);
             p.Area = area;
             p.Aim = Vector2.up;
@@ -140,38 +200,60 @@ namespace CheeseStorm
             p.Move = Vector2.ClampMagnitude(move, 1);
             if (aim.sqrMagnitude > 0.001f) p.Aim = aim.normalized;
             p.Working = work;
+            BeginStroke(slot);
         }
 
-        public float Output(MouseState p, int extraPower = 0)
+        public float Output(MouseState p, int extraPower = 0) => OutputFor(p, p.Gear, extraPower);
+
+        public float OutputFor(MouseState p, int gear, int extraPower = 0)
         {
-            float rate = Mathf.Max(Tool.All[p.Gear].Grams, Tool.All[Tier].Grams * 0.8f);
-            return rate * (100 + (p.Power + extraPower) * 5) * PopulationFactor / 10000f;
+            int powerPercent = gear >= 1 ? 100 + (p.Power + extraPower) * 15 : 100;
+            return Tool.For(gear).Grams * powerPercent * PopulationFactor / 10000f;
+        }
+
+        void Equip(int slot, int gear, bool trial = false)
+        {
+            MouseState p = Mice[slot];
+            if (p.Gear != gear || p.Trial != trial) BreakStroke(slot);
+            if (gear < 2) Detach(slot);
+            p.Gear = gear;
+            p.Trial = trial;
+            if (p.Partners <= 1 || p.Links == 0) p.Span = p.Width;
         }
 
         public bool IsLast(int area) => Remaining[area] > 0 && Remaining[area] * 200L <= Town.Areas[area].Total;
 
         public bool Apply(int id, Order order, int value = 0, Vector2 point = default)
         {
+            if ((uint)id >= Slots) return false;
             var p = Mice[id];
             if (!p.Here) return false;
             switch (order)
             {
                 case Order.Equip:
-                    if (value < 0 || value > Tier) return false;
-                    if (value < 2) Detach(id);
-                    p.Gear = value;
+                    if (value < -1 || value >= Tool.All.Length || value > p.Owned) return false;
+                    Equip(id, value);
+                    break;
+                case Order.BuyTool:
+                case Order.BuyEquip:
+                    if ((uint)value >= Tool.All.Length || value != p.Owned + 1 || p.Credit(Grams) < Tool.All[value].Cost)
+                        return false;
+                    p.Owned = value;
+                    if (order == Order.BuyEquip) Equip(id, value);
                     break;
                 case Order.Blade:
                 case Order.Power:
-                    if (p.Credit(Grams) < p.Cost || (order == Order.Power ? p.Power : p.Blade) >= 10) return false;
-                    if (order == Order.Power) ++p.Power; else ++p.Blade;
-                    break;
-                case Order.ToPower:
-                case Order.ToBlade:
-                    bool toPower = order == Order.ToPower;
-                    if (toPower ? p.Blade == 0 || p.Power == 10 : p.Power == 0 || p.Blade == 10) return false;
-                    p.Power += toPower ? 1 : -1;
-                    p.Blade += toPower ? -1 : 1;
+                case Order.Frame:
+                    int cost = Tool.UpgradeCost(order, value);
+                    if (cost < 0 || p.Level(order) != value || p.Owned < Tool.RequiredGear(value) || p.Credit(Grams) < cost)
+                        return false;
+                    if (order == Order.Power) ++p.Power;
+                    else if (order == Order.Blade)
+                    {
+                        ++p.Blade;
+                        p.Span = p.Partners > 1 ? WidthOf(p.Group) : p.Width;
+                    }
+                    else ++p.Frame;
                     break;
                 case Order.Link:
                 case Order.Extend:
@@ -186,6 +268,7 @@ namespace CheeseStorm
                     break;
                 case Order.Residue:
                     if (p.Links != 0 || !IsLast(p.Area) || !Town.Areas[p.Area].Bounds.Contains(p.Position)) return false;
+                    BreakStroke(id);
                     p.Residue = !p.Residue;
                     break;
                 case Order.Travel:
@@ -194,13 +277,11 @@ namespace CheeseStorm
                     break;
                 case Order.Snow:
                 case Order.Harvester:
-                    p.Gear = order == Order.Snow ? 2 : 3;
-                    Granted = Mathf.Max(Granted, p.Gear);
+                    Equip(id, order == Order.Snow ? 2 : 3, true);
                     break;
                 case Order.ResetStation:
                     if (id != 0) return false;
-                    Gathered -= Town.Areas[0].Total - Remaining[0];
-                    Granted = 0;
+                    Gathered = Mathf.Max(0, Gathered - (Town.Areas[0].Total - Remaining[0]));
                     Refill(0);
                     Array.Clear(history, 0, history.Length);
                     Array.Clear(fraction, 0, fraction.Length);
@@ -208,8 +289,13 @@ namespace CheeseStorm
                     {
                         var m = Mice[i];
                         if (!m.Here) continue;
-                        if (m.Credit(Grams) < 0) m.Power = m.Blade = 0;
-                        m.Gear = m.Rate = m.LastTick = 0;
+                        // 진입로 수입을 되돌릴 때 강화는 한꺼번에 환불하고, 남은 예산으로 산 장비만 유지한다.
+                        if (m.Credit(Grams) < 0) m.Power = m.Blade = m.Frame = 0;
+                        while (m.Owned >= 0 && m.Credit(Grams) < 0) --m.Owned;
+                        if (m.Gear > m.Owned) m.Gear = -1;
+                        m.Trial = false;
+                        m.Span = m.Width;
+                        m.Rate = m.LastTick = 0;
                         Travel(i, 0);
                     }
                     break;
@@ -225,17 +311,20 @@ namespace CheeseStorm
 
         public void Advance(float dt)
         {
-            // 수거 경계에서 이동도 잘라 프레임 속도에 따라 좁은 줄을 건너뛰지 않게 한다.
-            while (dt > 0.000001f)
+            // 제설 경계에서 이동도 잘라 프레임 속도에 따라 좁은 줄을 건너뛰지 않게 한다.
+            double remaining = dt;
+            while (remaining > .000001)
             {
-                float step = Mathf.Min(Interval - clock, dt);
+                float step = (float)Math.Min(Interval - clock, remaining);
                 Time += step;
-                dt -= step;
+                remaining -= step;
                 clock += step;
-                foreach (var p in Mice)
+                for (int slot = 0; slot < Slots; ++slot)
                 {
+                    var p = Mice[slot];
                     if (!p.Here) continue;
-                    p.Position = Town.Move(p.Position, p.Move * (p.Working ? 4 : 6) * step);
+                    BeginStroke(slot);
+                    p.Position = Town.Move(p.Position, p.Velocity * step);
                     p.Area = Town.Nearest(p.Position);
                     if (p.Residue && (!IsLast(p.Area) || !Town.Areas[p.Area].Bounds.Contains(p.Position)))
                         p.Residue = false;

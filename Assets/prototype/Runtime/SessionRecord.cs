@@ -9,14 +9,14 @@ namespace CheeseStorm
     // 시험 기록은 방장 메모리에만 쌓고, 지도에서 저장을 선택했을 때만 CSV로 내보낸다.
     public sealed class SessionRecord
     {
-        const string Header = "session,seconds,event,workers,slot,area,tool,linked,width,work_seconds,team_mg,actual_mg,power,blade";
+        const string Header = "session,seconds,event,workers,slot,area,tool,linked,width,work_seconds,team_mg,actual_mg,power,blade,frame,owned,credit";
         readonly string key = Guid.NewGuid().ToString("N").Substring(0, 10);
         readonly StringBuilder data = new StringBuilder(Header + "\n");
         readonly float[] active = new float[4];
         readonly int[] previous = new int[4];
         readonly bool[] aimed = new bool[4], scooped = new bool[4];
         readonly StormWorld world;
-        int lastTier, nextSecond = 1, round;
+        int nextSecond = 1, round;
 
         public SessionRecord(StormWorld world)
         {
@@ -38,7 +38,6 @@ namespace CheeseStorm
                 Array.Clear(scooped, 0, 4);
                 Array.Clear(previous, 0, 4);
                 nextSecond = 1;
-                lastTier = 0;
             }
             Line(id, order.ToString());
         }
@@ -66,8 +65,6 @@ namespace CheeseStorm
                     previous[i] = p.Collected;
                 }
             }
-            if (world.Tier > lastTier) Line(0, "unlock_" + Tool.All[world.Tier].Key);
-            lastTier = world.Tier;
             if (world.Time >= nextSecond) ++nextSecond;
         }
 
@@ -75,9 +72,10 @@ namespace CheeseStorm
         {
             var m = world.Mice[i];
             data.AppendLine(string.Format(CultureInfo.InvariantCulture,
-                "{0}-{1},{2:F2},{3},{4},{5},{6},{7},{8},{9:F2},{10:F2},{11},{12},{13},{14}",
+                "{0}-{1},{2:F2},{3},{4},{5},{6},{7},{8},{9:F2},{10:F2},{11},{12},{13},{14},{15},{16},{17}",
                 key, round, world.Time, action, world.Online, i + 1, Town.Areas[m.Area].Name,
-                Tool.All[m.Gear].Name, m.Partners, m.Span, active[i], world.Gathered, m.Collected, m.Power, m.Blade));
+                world.ToolName(m), m.Partners, m.Span, active[i], world.Gathered, m.Collected, m.Power, m.Blade,
+                m.Frame, m.Owned, m.Credit(world.Grams)));
         }
 
         public string Export()

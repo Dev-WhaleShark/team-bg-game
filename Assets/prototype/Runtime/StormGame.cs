@@ -24,7 +24,7 @@ namespace CheeseStorm
         public MouseState Me => Room.World.Mice[Room.Local];
         public int Target { get; private set; } = -1;
         public bool InTown => Current >= Page.Play;
-        public bool FreePointer => view.FirstPerson && keyboard != null && keyboard.tabKey.isPressed;
+        public bool FreePointer => view.MouseLook && keyboard != null && keyboard.tabKey.isPressed;
         Task leaving = Task.CompletedTask;
         readonly StormWorld preview = new StormWorld();
         StormHud hud;
@@ -49,6 +49,8 @@ namespace CheeseStorm
 
         public void SetPage(Page next)
         {
+            bool leavePractice = next == Page.Parts && Room != null && Room.Practicing;
+            if (leavePractice) EndPractice();
             Current = next;
             if (next == Page.Address) Entry = "127.0.0.1";
             if (next == Page.Invite) Entry = "";
@@ -60,11 +62,12 @@ namespace CheeseStorm
             if (Mouse.current != null) lastCursor = Mouse.current.position.ReadValue();
             if (Room != null && Room.Ready) Room.ControlPlayer(Vector2.zero, view.Look.Forward, false);
             hud.SetPage(next);
+            if (leavePractice) hud.Notify("연습 종료   ·   원래 마을의 정비소입니다");
         }
 
         void SyncCursor()
         {
-            CaptureMouse(Current == Page.Play && view.FirstPerson && Application.isFocused && !FreePointer);
+            CaptureMouse(Current == Page.Play && view.MouseLook && Application.isFocused && !FreePointer);
         }
 
         void CaptureMouse(bool lockMouse)
@@ -107,6 +110,7 @@ namespace CheeseStorm
         void EnterTown()
         {
             if (Room.Authority) record = new SessionRecord(Room.World);
+            view.ResetCamera();
             view.Look.Reset(Me.Aim);
             sawEnd = false;
             lastRound = Room.World.Round;
@@ -154,10 +158,16 @@ namespace CheeseStorm
         {
             if (Room == null || !Room.Ready) return;
             Room.Request(order, value);
-            if (order == Order.Travel || order == Order.ResetStation || order == Order.ResetTown)
-                view.Look.Reset(Vector2.up);
+            if (order == Order.Travel || order == Order.ResetStation || order == Order.ResetTown ||
+                order == Order.Snow || order == Order.Harvester) view.Look.Reset(Me.Aim);
             if (order == Order.ResetTown) sawEnd = false;
             if (close) SetPage(Page.Play);
+        }
+
+        public void EndPractice()
+        {
+            Room.EndPractice();
+            view.Look.Reset(Me.Aim);
         }
 
         void AcceptText(char c)
@@ -187,15 +197,15 @@ namespace CheeseStorm
                 if (Room.Ready && Current == Page.Loading && Room.NetworkReady) EnterTown();
                 if (Room.Ready && InTown)
                 {
-                    record?.Observe(dt);
+                    if (!Room.Practicing) record?.Observe(dt);
                     if (lastRound != Room.World.Round || !Room.World.Done) sawEnd = false;
                     lastRound = Room.World.Round;
                     if (!Room.World.Done && Current == Page.End) SetPage(Page.Play);
-                    if (Room.World.Done && !sawEnd) { sawEnd = true; SetPage(Page.End); }
+                    if (Room.World.Done && !sawEnd && !Room.Practicing) { sawEnd = true; SetPage(Page.End); }
                 }
             }
             bool live = InTown && Room != null && Room.Ready;
-            view.Draw(live ? Room.World : preview, live ? Room.Local : 0, !live, dt, Audio, hud.Notify);
+            view.Draw(live ? Room.World : preview, live ? Room.Local : 0, !live, dt, Audio, hud.Notify, Current == Page.Parts);
             hud.Render(dt);
         }
 
@@ -230,10 +240,9 @@ namespace CheeseStorm
             if (Current != Page.Play || FreePointer) return;
             if (k.vKey.wasPressedThisFrame)
             {
-                view.FirstPerson = !view.FirstPerson;
-                SetPage(Page.Play);
-                hud.Notify(view.FirstPerson ? "1인칭  ·  Tab을 누르는 동안 마우스 해제" : "위에서 보기  ·  V로 1인칭 전환");
+                CycleCamera();
             }
+            if (k.digit0Key.wasPressedThisFrame) OrderNow(Order.Equip, -1);
             if (k.digit1Key.wasPressedThisFrame) OrderNow(Order.Equip, 0);
             if (k.digit2Key.wasPressedThisFrame) OrderNow(Order.Equip, 1);
             if (k.digit3Key.wasPressedThisFrame) OrderNow(Order.Equip, 2);
@@ -241,12 +250,20 @@ namespace CheeseStorm
             if (k.fKey.wasPressedThisFrame) OrderNow(Order.Residue);
         }
 
+        public void CycleCamera()
+        {
+            view.NextCamera();
+            SetPage(Page.Play);
+            hud.Notify(view.FirstPerson ? "1인칭  ·  Tab을 누르는 동안 마우스 해제" :
+                view.MouseLook ? "뒤에서 보기  ·  마우스로 방향 전환" : "위에서 보기  ·  마우스로 작업 방향 선택");
+        }
+
         void Control()
         {
             var mouse = Mouse.current;
             var k = keyboard;
             if (Current != Page.Play || mouse == null || k == null || !Application.isFocused ||
-                (view.FirstPerson && !captured))
+                (view.MouseLook && !captured))
             {
                 Target = -1;
                 Room.ControlPlayer(Vector2.zero, view.Look.Forward, false);
@@ -256,13 +273,13 @@ namespace CheeseStorm
             var move = new Vector2((k.dKey.isPressed ? 1 : 0) - (k.aKey.isPressed ? 1 : 0),
                 (k.wKey.isPressed ? 1 : 0) - (k.sKey.isPressed ? 1 : 0));
             Vector2 aim;
-            bool overUi = !view.FirstPerson && EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
-            if (view.FirstPerson)
+            bool overUi = !view.MouseLook && EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
+            if (view.MouseLook)
             {
                 if (!skipLook) view.Look.Turn(mouse.delta.ReadValue());
                 aim = view.Look.Forward;
                 move = view.Look.Movement(move);
-                var eye = view.output.transform.position;
+                var eye = view.AimOrigin(Room.Local);
                 Target = view.FindPartner(Room.World, Room.Local);
                 if (mouse.middleButton.wasPressedThisFrame) Room.Request(Order.Ping, 0, view.Look.PingPoint(Room.World, eye));
             }
@@ -273,9 +290,10 @@ namespace CheeseStorm
             }
             skipLook = false;
             if (k.eKey.wasPressedThisFrame) OrderNow(k.shiftKey.isPressed ? Order.Extend : Order.Link, Target);
-            int n = Room.World.Tier + 1;
+            int n = Me.Owned + 2;
             float scroll = mouse.scroll.ReadValue().y;
-            if (scroll != 0 && !overUi) OrderNow(Order.Equip, (Me.Gear + n + (scroll < 0 ? 1 : -1)) % n);
+            if (scroll != 0 && !overUi && !Room.Practicing && n > 1)
+                OrderNow(Order.Equip, (Me.Gear + 1 + n + (scroll < 0 ? 1 : -1)) % n - 1);
             if (!ignoreButton && !overUi && mouse.leftButton.wasPressedThisFrame) workLatch = !workLatch;
             bool work = !overUi && !ignoreButton && (ToggleWork ? workLatch : mouse.leftButton.isPressed);
             Room.ControlPlayer(move, aim, work);

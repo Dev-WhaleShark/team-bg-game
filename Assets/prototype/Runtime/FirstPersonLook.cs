@@ -33,7 +33,7 @@ namespace CheeseStorm
 
         public Vector2 PingPoint(StormWorld world, Vector3 eye)
         {
-            // 치즈는 매번 높이가 변하는 메시라 물리 콜라이더가 없다.
+            // 표시된 눈의 높이와 같은 함수를 사용한다. 눈밀대 바로 앞의 눈은 날의 높이까지 겨냥할 수 있다.
             var dir = Rotation * Vector3.forward;
             var start = new Vector2(eye.x, eye.z);
             if (dir.y >= 0) dir = StormView.At(Forward);
@@ -43,7 +43,11 @@ namespace CheeseStorm
                 var point = eye + dir * t;
                 var cell = new Vector2(point.x, point.z);
                 if (!Town.Clear(last, cell)) return last;
-                if (point.y <= CheeseField.Height(world, cell)) return cell;
+                // 길 바깥의 장식용 눈벽은 뒤에 있는 집을 가리키는 핑을 가로막지 않는다.
+                float surface = Town.CellAt(cell) >= 0 ? CheeseField.Height(world, cell) : 0;
+                if (surface > .04f && t < 1.55f && Pitch > 0)
+                    surface += .55f;
+                if (point.y <= surface) return cell;
                 last = cell;
             }
             return start + new Vector2(dir.x, dir.z) * 20;

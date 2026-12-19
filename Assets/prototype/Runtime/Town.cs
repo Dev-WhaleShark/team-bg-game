@@ -35,18 +35,50 @@ namespace CheeseStorm
         public const float Reach = 0.45f;
         public static readonly District[] Areas =
         {
-            new District("버스 정류장", -6, 0, 12, 8, 0, 50),
-            new District("시장 골목", -13, 14, 8, 24, 96, 8),
-            new District("시계탑 광장", 1, 14, 12, 32, 288, 4),
-            new District("공원 대로", -12, 52, 24, 40, 672, 50)
+            new District("마을 진입로", -6, 0, 12, 8, 0, 50),
+            new District("솔숲 골목", -13, 14, 8, 24, 96, 8),
+            new District("마을 광장", 1, 14, 12, 32, 288, 4),
+            new District("설원 공원", -12, 52, 24, 40, 672, 50)
         };
 
-        // 건물 외곽은 이동과 수거가 같은 평면 도형을 쓴다. 벤치와 가로등은 통과할 수 있다.
+        // 이동과 제설은 건물 외곽을 같은 평면 도형으로 판정한다. 벤치와 가로등은 통과할 수 있다.
         public static readonly Rect[] Shops =
         {
             new Rect(-14, 0, 6, 5), new Rect(8, 0, 6, 5),
             new Rect(-4, 16, 4, 5), new Rect(-4, 24, 4, 5), new Rect(-4, 32, 4, 5)
         };
+
+        // 각 현관과 도로 끝 여섯 칸은 같은 제설 작업이다. 문 정면에서도 이 눈을 치울 수 있다.
+        public const int WalkCells = 6;
+        public static int Road(int house) => house < 2 ? 0 : house == 2 ? 1 : 2;
+        public static Vector2 Outside(int house) => house < 2 ? Vector2.down :
+            house == 2 ? Vector2.left : Vector2.right;
+        public static Vector2 Door(int house)
+        {
+            var r = Shops[house];
+            var normal = Outside(house);
+            return r.center + normal * (house < 2 ? r.height : r.width) * .5f;
+        }
+
+        public static int WalkCell(int house, int order)
+        {
+            var d = Areas[Road(house)];
+            bool east = house == 1 || house == 2;
+            int x = east ? d.X + d.Width - 1 - order % 2 : d.X + order % 2;
+            int z = house < 2 ? d.Z : (int)Shops[house].center.y - 1;
+            return d.Index(x, z + order / 2);
+        }
+
+        public static int DoorAt(Vector2 p)
+        {
+            for (int i = 0; i < Shops.Length; i++)
+            {
+                Vector2 offset = p - Door(i);
+                float front = Vector2.Dot(offset, Outside(i));
+                if (front > -.48f && front < 1.65f && offset.sqrMagnitude - front * front < 1.24f) return i;
+            }
+            return -1;
+        }
 
         public static readonly Vector2[] Benches = MakeBenches();
         static Vector2[] MakeBenches()
@@ -123,33 +155,50 @@ namespace CheeseStorm
     public readonly struct Tool
     {
         public readonly string Name;
-        public readonly int Key, Width, Depth, Grams, Unlock;
-        Tool(string name, int key, int width, int depth, int grams, int unlock)
+        public readonly int Key, Cost, Width, Depth, Grams;
+        internal readonly float WorkSpeed;
+
+        Tool(string name, int key, int cost, int width, int depth, int grams, float workSpeed = 2.1f)
         {
             Name = name;
             Key = key;
+            Cost = cost;
             Width = width;
             Depth = depth;
             Grams = grams;
-            Unlock = unlock;
+            WorkSpeed = workSpeed;
         }
 
+        static readonly Tool Hand = new Tool("장갑 낀 손", 0, 0, 1, 1, 8);
         public static readonly Tool[] All =
         {
-            new Tool("티스푼", 1, 1, 1, 5, 0),
-            new Tool("모종삽", 2, 2, 2, 25, 720),
-            new Tool("눈삽", 3, 4, 2, 125, 14400),
-            new Tool("대형 수확기", 7, 24, 6, 50000, 72000000)
+            new Tool("스푼", 1, 50, 1, 1, 18),
+            new Tool("눈삽", 2, 200, 2, 2, 25),
+            new Tool("동력 제설기", 3, 2500, 4, 2, 125),
+            new Tool("대형 제설차", 7, 12000, 8, 3, 600, 4f)
         };
 
-        public static int Price(int bought) => bought < 4 ? 150 : bought < 8 ? 3000 :
-            bought < 12 ? 36000 : bought < 16 ? 360000 : 2800000;
+        public static Tool For(int gear) => (uint)gear < All.Length ? All[gear] : Hand;
 
-        public static int Spent(int bought)
+        static readonly int[] PowerCosts = { 150, 300, 600 };
+        static readonly int[] BladeCosts = { 250, 450 };
+        static readonly int[] FrameCosts = { 200, 400 };
+
+        static int[] UpgradeCosts(Order stat) => stat switch
         {
-            int total = 0;
-            for (int i = 0; i < bought; ++i) total += Price(i);
-            return total;
+            Order.Power => PowerCosts,
+            Order.Blade => BladeCosts,
+            Order.Frame => FrameCosts,
+            _ => System.Array.Empty<int>()
+        };
+
+        public static int UpgradeCost(Order stat, int currentLevel)
+        {
+            var costs = UpgradeCosts(stat);
+            return (uint)currentLevel < costs.Length ? costs[currentLevel] : -1;
         }
+
+        public static int UpgradeLimit(Order stat) => UpgradeCosts(stat).Length;
+        public static int RequiredGear(int currentLevel) => currentLevel == 0 ? 1 : 2;
     }
 }

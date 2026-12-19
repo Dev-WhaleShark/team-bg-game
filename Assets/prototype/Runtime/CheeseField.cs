@@ -2,12 +2,12 @@ using UnityEngine;
 
 namespace CheeseStorm
 {
+    // 작업 깊이, 발 위치와 제설선은 같은 연속 표면을 사용한다.
     public sealed class CheeseField : MonoBehaviour
     {
         public MeshFilter[] surfaces;
-        readonly Clay clay = new Clay();
-        readonly Mesh[] live = new Mesh[4];
-        readonly int[] mass = { -1, -1, -1, -1 };
+        readonly SnowGrid[] grids = new SnowGrid[Town.Areas.Length];
+        readonly int[] mass = new int[Town.Areas.Length];
         int lastRevision = -1;
 
         public void Draw(StormWorld world, bool fresh)
@@ -15,14 +15,16 @@ namespace CheeseStorm
             if (!fresh && lastRevision == world.Revision) return;
             for (int i = 0; i < surfaces.Length; ++i)
             {
-                if (!fresh && mass[i] == world.Remaining[i]) continue;
-                if (live[i] == null)
+                if (!fresh && mass[i] == world.Remaining[i] && grids[i] != null) continue;
+                bool rebuild = fresh || grids[i] == null;
+                if (grids[i] == null)
                 {
-                    live[i] = new Mesh { name = "Cheddar • " + Town.Areas[i].Name };
-                    live[i].MarkDynamic();
-                    surfaces[i].sharedMesh = live[i];
+                    var mesh = new Mesh { name = "Snow • " + Town.Areas[i].Name };
+                    mesh.MarkDynamic();
+                    grids[i] = new SnowGrid(mesh, Town.Areas[i], i == 0 ? 16 : i == 3 ? 8 : 12);
+                    surfaces[i].sharedMesh = mesh;
                 }
-                Build(clay, live[i], world, i);
+                grids[i].Refresh(world, rebuild);
                 mass[i] = world.Remaining[i];
             }
             lastRevision = world.Revision;
@@ -30,94 +32,176 @@ namespace CheeseStorm
 
         void OnDestroy()
         {
-            foreach (Mesh m in live) if (m != null) Destroy(m);
+            foreach (var grid in grids) if (grid != null) Destroy(grid.Mesh);
+        }
+
+        public static void Build(Mesh mesh, StormWorld world, int area)
+        {
+            // 편집 모드에서는 성긴 미리보기만 씬에 연결한다.
+            new SnowGrid(mesh, Town.Areas[area], area == 3 ? 2 : 4).Refresh(world);
         }
 
         public static float Height(StormWorld world, Vector2 point)
         {
-            for (int i = 0; i < Town.Areas.Length; ++i)
+            float bank = Mathf.Max(HouseSnow.Height(world, point), ApproachBank(point) - .03f);
+            foreach (var d in Town.Areas)
             {
-                var d = Town.Areas[i];
-                if (!d.Bounds.Contains(point)) continue;
-                return Height(world.Cheese[d.Index(Mathf.FloorToInt(point.x), Mathf.FloorToInt(point.y))], d);
+                if (point.x < d.X - 1.5f || point.x > d.X + d.Width + 1.5f ||
+                    point.y < d.Z - .5f || point.y > d.Z + d.Length + .5f) continue;
+                return Mathf.Max(bank, new Sample(d, point.x, point.y).Read(world, d, out _));
             }
-            return 0;
+            return bank;
         }
 
-        static float Height(int mg, District d)
+        // 눈이 없는 곳은 노면 아래로 내린다. 작업량에는 제설 대상만 들어가며
+        // 길가의 둔덕은 제거된 눈의 양에서 계산하므로 뒤늦게 접속해도 일치한다.
+        readonly struct Sample
         {
-            if (mg == 0) return 0;
-            float max = d.PerCell > 8000 ? 0.97f : d.PerCell > 4000 ? 0.54f : 0.37f;
-            return 0.045f + max * (mg / (float)d.PerCell);
-        }
+            readonly Vector2 point;
+            readonly float depth, verge;
+            readonly int row;
 
-        static float Random01(int n)
-        {
-            uint x = (uint)n;
-            x ^= x >> 16; x *= 0x7feb352d; x ^= x >> 15;
-            x *= 0x846ca68b; x ^= x >> 16;
-            return (x & 65535) / 65535f;
-        }
-
-        public static void Build(Clay clay, Mesh mesh, StormWorld world, int area)
-        {
-            clay.Clear();
-            var d = Town.Areas[area];
-            Color top = Palette.Hex(0xFFC336), light = Palette.Hex(0xFFCE46);
-            Color edge = Palette.Hex(0xFFB11B), face = Palette.Hex(0xF19A1E);
-            Color hole = Palette.Hex(0xDC841F), glint = Palette.Hex(0xFFE583);
-            for (int i = d.First; i < d.End; ++i)
+            public Sample(District d, float x, float z)
             {
-                int mg = world.Cheese[i];
-                if (mg == 0) continue;
-                var c = d.Center(i);
-                float y = Height(mg, d);
-                float bevel = Mathf.Min(0.07f, y * 0.4f);
-                int column = (i - d.First) % d.Width;
-                int row = (i - d.First) / d.Width;
-                bool l = column == 0 || mg > world.Cheese[i - 1];
-                bool r = column == d.Width - 1 || mg > world.Cheese[i + 1];
-                bool f = row == 0 || mg > world.Cheese[i - d.Width];
-                bool b = row == d.Length - 1 || mg > world.Cheese[i + d.Width];
-                float x0 = c.x - .5f, x1 = c.x + .5f, z0 = c.y - .5f, z1 = c.y + .5f;
-                float left = x0 + (l ? bevel : 0), right = x1 - (r ? bevel : 0);
-                float front = z0 + (f ? bevel : 0), back = z1 - (b ? bevel : 0);
-                var a = new Vector3(left, y, front); var e = new Vector3(left, y, back);
-                var g = new Vector3(right, y, back); var h = new Vector3(right, y, front);
-                var aa = new Vector3(x0, y - bevel, z0); var ee = new Vector3(x0, y - bevel, z1);
-                var gg = new Vector3(x1, y - bevel, z1); var hh = new Vector3(x1, y - bevel, z0);
-                var shade = Color.Lerp(top, light, Random01(i * 63 + 14));
-                float t = 1f - (float)mg / d.PerCell;
-                clay.Quad(a, e, g, h, Color.Lerp(shade, face, t * 0.48f));
-                if (l) Side(clay, a, e, aa, ee, edge, face);
-                if (b) Side(clay, e, g, ee, gg, edge, face);
-                if (r) Side(clay, g, h, gg, hh, edge, face);
-                if (f) Side(clay, h, a, hh, aa, edge, face);
+                float broad = Mathf.PerlinNoise(34 + x * .32f, 81 + z * .27f);
+                float detail = Mathf.PerlinNoise(22 + x * 1.57f, 48 + z * 1.31f);
+                point = new Vector2(x, z);
+                row = Mathf.Clamp(Mathf.FloorToInt(z - d.Z), 0, d.Length - 1);
+                float side = Mathf.Abs(x - d.Gate.x) - d.Width * .5f;
+                float crown = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(-2.2f, -.25f, side));
+                float tire = Mathf.Abs(Mathf.Abs(x - d.Gate.x - 1.55f * Mathf.Sin(z * .21f - 1.4f)) - .84f);
+                float rut = Mathf.Clamp01(1 - tire * 3.9f);
+                float pack = d.PerCell > 8000 ? .58f : d.PerCell > 4000 ? .51f : .38f;
+                float edge = Mathf.Min(-side, Mathf.Min(z - d.Z, d.Z + d.Length - z));
+                float taper = Mathf.SmoothStep(.09f, 1, (edge + .09f) / (.51f + .14f * detail));
+                depth = (pack * (.43f + .94f * broad + .31f * detail - .27f * rut) + .36f * crown) * taper;
+                float bank = (side - .32f - .22f * (broad - .5f)) / (.92f + .25f * detail);
+                float end = Mathf.Min(z - d.Z, d.Z + d.Length - z);
+                // 길가의 눈은 양 끝 작업 칸의 중심까지 되밀리지 않는다.
+                verge = Mathf.Max(0, 1 - bank * bank) * Mathf.SmoothStep(0, 1, (side + .34f) * 2.8f) *
+                    Mathf.SmoothStep(0, 1, end + .45f) *
+                    (.57f + .55f * broad + .24f * detail);
+            }
 
-                var pos = new Vector3(c.x, y + 0.006f, c.y);
-                int seed = 19 * i + 7;
-                if (Random01(seed) < 0.43f)
+            public float Read(StormWorld world, District d, out float loose, float[] rows = null)
+            {
+                float t = world.SnowLevel(d, point);
+                // 가장자리의 얇은 잔설이 사각형 기둥으로 남지 않도록 노면까지 둥글게 이어 준다.
+                float snow = depth * Mathf.Lerp(t, Mathf.SmoothStep(0, 1, t), .42f);
+                loose = snow > .026f ? snow : 0;
+                if (verge > 0)
                 {
-                    float size = 0.055f + Random01(seed + 1) * 0.115f;
-                    Vector3 pit = pos + new Vector3(Random01(seed + 2) * .48f - .24f, 0, Random01(seed + 3) * .48f - .24f);
-                    clay.Disc(pit, size * 1.1f, size, 8, glint);
-                    clay.Disc(pit + new Vector3(0, .005f, .017f), size, size * .88f, 8, hole);
+                    float moved = rows == null ? ClearedRow(world, d, row) : rows[row];
+                    float packed = verge * (.52f + .57f * moved);
+                    loose = Mathf.Max(0, snow - Mathf.Max(.026f, packed));
+                    snow = Mathf.Max(snow, packed);
                 }
-                if (Random01(seed + 4) > .7f) continue;
-                var grain = pos + new Vector3(Random01(seed + 5) * .64f - .32f, .012f, Random01(seed + 6) * .64f - .32f);
-                float angle = Random01(seed + 7) * Mathf.PI;
-                var dir = new Vector3(Mathf.Cos(angle), 0, Mathf.Sin(angle)) * .115f;
-                clay.Stroke(grain - dir, grain + dir, .046f, Random01(seed + 8) < .6f ? glint : edge);
+                return snow - .026f;
             }
-            clay.Apply(mesh);
         }
 
-        static void Side(Clay clay, Vector3 a, Vector3 b, Vector3 lowA, Vector3 lowB, Color32 edge, Color32 face)
+        // 이 정점에서 실제로 걷어낼 수 있는 두께로 작업 눈과 길가 눈둑을 구분한다.
+        public static Color32 SnowColor(float height, float loose)
         {
-            clay.Quad(b, a, lowA, lowB, edge);
-            var bottomA = lowA; bottomA.y = 0;
-            var bottomB = lowB; bottomB.y = 0;
-            clay.Quad(lowB, lowA, bottomA, bottomB, face);
+            if (loose <= 0)
+                return Color32.Lerp(Palette.Hex(0x8FAAC8), Palette.Hex(0xC1D4EB), height * 1.5f);
+            return Color32.Lerp(Palette.Hex(0x66DAD2), Palette.Hex(0xF5FFFC), loose * 3.5f);
+        }
+
+        static float ClearedRow(StormWorld world, District d, int row)
+        {
+            int remaining = 0;
+            int start = d.First + d.Width * row;
+            for (int x = 0; x < d.Width; ++x) remaining += world.Cheese[start + x];
+            return 1f - remaining / (float)(d.Width * d.PerCell);
+        }
+
+        // 도로, 현관, 길가 눈둑은 같은 정점과 삼각형 배치를 사용한다.
+        public static Vector3[] CreateGrid(Mesh mesh, Rect rect, int resolution)
+        {
+            int width = Mathf.RoundToInt(rect.width * resolution) + 1;
+            int length = Mathf.RoundToInt(rect.height * resolution) + 1;
+            var positions = new Vector3[width * length];
+            var faces = new int[(width - 1) * (length - 1) * 6];
+            int k = 0;
+            for (int row = 0; row < length; row++)
+            for (int col = 0; col < width; col++)
+            {
+                int n = row * width + col;
+                positions[n] = new Vector3(rect.x + col / (float)resolution, 0, rect.y + row / (float)resolution);
+                if (col == width - 1 || row == length - 1) continue;
+                faces[k++] = n; faces[k++] = n + width; faces[k++] = n + 1;
+                faces[k++] = n + 1; faces[k++] = n + width; faces[k++] = n + width + 1;
+            }
+            mesh.Clear();
+            if (positions.Length > 65535) mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
+            mesh.vertices = positions;
+            mesh.triangles = faces;
+            return positions;
+        }
+
+        public static float ApproachBank(Vector2 p)
+        {
+            if (p.y > .35f || p.y < -9f || Mathf.Abs(p.x + 1.5f) > 3) return 0;
+            float broad = Mathf.PerlinNoise(8 + p.x, 30 + p.y * .72f);
+            float grain = Mathf.PerlinNoise(82 + p.x * 3.3f, 42 + p.y * 2.6f);
+            float offset = Mathf.Abs(p.x + 1.5f) - (.66f + .15f * (broad - .5f) + .06f * (grain - .5f));
+            float inside = Mathf.SmoothStep(0, 1, offset / .42f);
+            float outside = Mathf.SmoothStep(0, 1, (1.55f - offset + broad * .44f) / 1.38f);
+            float end = Mathf.SmoothStep(0, 1, Mathf.Min(.32f - p.y, p.y + 9) * 1.4f);
+            return inside * outside * end * (.18f + .46f * broad + grain * .12f);
+        }
+
+        sealed class SnowGrid
+        {
+            public readonly Mesh Mesh;
+            readonly District district;
+            readonly Vector3[] vertices;
+            readonly Color32[] colors;
+            readonly Sample[] samples;
+            readonly float[] rows;
+            readonly int stride, scale;
+
+            public SnowGrid(Mesh mesh, District d, int scale)
+            {
+                Mesh = mesh;
+                district = d;
+                rows = new float[d.Length];
+                this.scale = scale;
+                stride = (d.Width + 3) * scale + 1;
+                vertices = CreateGrid(mesh, new Rect(d.X - 1.5f, d.Z - .5f, d.Width + 3, d.Length + 1), scale);
+                colors = new Color32[vertices.Length];
+                samples = new Sample[vertices.Length];
+                for (int n = 0; n < vertices.Length; n++)
+                    samples[n] = new Sample(d, vertices[n].x, vertices[n].z);
+                mesh.bounds = new Bounds(new Vector3(d.Gate.x, .5f, d.Z + d.Length * .5f),
+                    new Vector3(d.Width + 4, 3, d.Length + 2));
+            }
+
+            public void Refresh(StormWorld world, bool rebuild = true)
+            {
+                // 한 판에서 눈의 양은 줄기만 한다. 바뀐 줄과 필터가 닿는 앞뒤 0.5m만 다시 읽는다.
+                // 그리드는 도로 시작보다 0.5m 앞에서 시작하고 양옆 눈둑까지 한 줄에 포함한다.
+                int first = vertices.Length, end = 0;
+                for (int r = 0; r < rows.Length; r++)
+                {
+                    float moved = ClearedRow(world, district, r);
+                    if (!rebuild && rows[r] == moved) continue;
+                    rows[r] = moved;
+                    first = Mathf.Min(first, r * scale * stride);
+                    end = ((r + 2) * scale + 1) * stride;
+                }
+                if (first >= end) return;
+                for (int i = first; i < end; ++i)
+                {
+                    float y = samples[i].Read(world, district, out float loose, rows);
+                    vertices[i].y = y;
+                    colors[i] = SnowColor(y, loose);
+                }
+                Mesh.vertices = vertices;
+                Mesh.colors32 = colors;
+                Mesh.RecalculateNormals();
+            }
         }
     }
 }
